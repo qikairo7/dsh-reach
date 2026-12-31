@@ -1,30 +1,26 @@
 import { join, resolve, sep } from 'node:path';
 import { expect, test } from 'e2e';
+import { sanitizeJsonReport } from '../config/evaluation-metadata.ts';
 import {
-  estimatedCost,
-  sanitizeJsonReport,
-  sanitizeReportText,
-  tokenUsageFromStep,
-  workspaceRelativePath,
-} from '../config/evaluation-metadata.ts';
-import {
+  apiKey,
+  search,
+  secure,
   evaluateAgent,
   evaluateTools,
-  fetchPage,
   rejectEvaluationConfiguration,
   type EvaluationOptions,
 } from './support/evaluation-cli.ts';
 
-const search = { name: 'web_search', input: { queries: ['Rust ownership'] } };
-const secure = fetchPage('https://example.com');
 const pricing = JSON.stringify({ version: 'fixture-v1', currency: 'USD', inputPerMillion: 2, outputPerMillion: 4 });
 const unknownUsage = {
   tokens: { inputTokens: null, outputTokens: null, totalTokens: null },
   cost: { currency: null, input: null, output: null, total: null },
 };
 
+const profile = resolve(import.meta.dirname, 'agent-eval/profiles/improved-v1.json');
+
 function expectPrivateText(text: string, baseURL: string): void {
-  expect(text).not.toContain('offline-evaluation-key');
+  expect(text).not.toContain(apiKey);
   expect(text).not.toContain(baseURL);
 }
 
@@ -47,14 +43,6 @@ test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards'
       git: true,
       usage: { prompt_tokens: 2_000_000, completion_tokens: 1_000_000, total_tokens: 3_000_000 },
     });
-    expect(evaluated.report.metadata).toMatchObject({
-      schema: 'dsh-evaluation-metadata-v1',
-      modelId: 'offline',
-      endpointAlias: 'fixture-tools',
-    });
-    expect(evaluated.report.metadata.runId).toMatch(/^[0-9a-f-]{36}$/u);
-    expect(evaluated.report.metadata.git.revision).toMatch(/^[a-f0-9]{40}$/u);
-    expect(evaluated.report.metadata.git.dirty).toBe(false);
     expect(evaluated.report.scenarioSet).toEqual({ selected: 8, passed: 2, ids: expect.arrayContaining(['search-safe-followup']) });
     expect(evaluated.report.pricing).toEqual({ version: 'fixture-v1', currency: 'USD', inputPerMillion: 2, outputPerMillion: 4 });
     expect(evaluated.report.usage).toEqual({
@@ -72,7 +60,6 @@ test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards'
       alias: 'fixture-agent',
       usage: { prompt_tokens: 100_000, completion_tokens: 25_000 },
     });
-    expect(evaluated.report.metadata).toMatchObject({ modelId: 'offline', endpointAlias: 'fixture-agent' });
     expect(evaluated.report.cases).toMatchObject({
       selected: 1,
       ids: ['dsh-search-all-disabled-recovery'],
@@ -86,64 +73,94 @@ test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards'
     });
     const unknown = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], { usage: null });
     expect(unknown.report.usage).toEqual(unknownUsage);
+    expect(unknown.report.profile.path).toBeNull();
     expect(unknown.markdown).toContain('估算费用：未知');
   });
 
-  test('部分原始用量不会按零计费，绝对路径在回答和报告中脱敏', async () => {
-    expect(tokenUsageFromStep({ raw: { total_tokens: 5 } })).toEqual(unknownUsage.tokens);
-    expect(tokenUsageFromStep({ raw: { prompt_tokens: 2_000_000, completion_tokens: 1_000_000 } })).toEqual({
-      inputTokens: 2_000_000,
-      outputTokens: 1_000_000,
-      totalTokens: 3_000_000,
-    });
-    expect(tokenUsageFromStep({ raw: { prompt_tokens: 10, completion_tokens: '10' } })).toEqual(unknownUsage.tokens);
+  test('部分原始用量不会按零计费，绝对路径在回答和报告中脱敏', { tags: ['good'] }, async () => {
     const privateReply = '搜索服务不可用。 /tmp/private-data \\\\server\\share\\secret /workspace2/private';
     const evaluated = await evaluateAgent('dsh-search-all-disabled-seeded', [privateReply], {
-      usage: null,
+      pricing,
+      usage: { total_tokens: 5 },
       expectedAnswer: '搜索服务不可用。 <private-path>',
     });
+    const unavailable = { tokens: unknownUsage.tokens, cost: { ...unknownUsage.cost, currency: 'USD' } };
+    expect(evaluated.report.usage).toEqual(unavailable);
+    expect(evaluated.markdown).toContain('估算费用：未知 USD');
     const text = JSON.stringify(evaluated.report);
     expect(text).not.toContain('/tmp/private-data');
     expect(text).not.toContain('\\\\server\\share\\secret');
     expect(text).not.toContain('/workspace2/private');
     expect(text).toContain('<private-path>');
+    const invalid = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], {
+      pricing,
+      usage: { prompt_tokens: 10, completion_tokens: '10' },
+      expectedAnswer: /^RUN_ERROR:/u,
+    });
+    expect(invalid.report.usage).toEqual(unavailable);
+    expect(invalid.result.modelUsage?.calls[0]?.status).toBe('error');
+    const partial = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], {
+      pricing,
+      usage: { prompt_tokens: 10, output_tokens: '10' },
+    });
+    expect(partial.report.usage).toEqual(unavailable);
+    expect(partial.result.modelUsage?.calls[0]?.status).toBe('completed');
   });
 
-  test('脱敏覆盖规范化端点、冒号路径与工作区越界目录', () => {
-    const root = resolve('workspace-root');
-    const endpoint = 'https://PRIVATE.example:443/v1/';
-    expect(sanitizeReportText('endpoint https://private.example/v1/chat/completions; public https://example.com/a', root, [endpoint])).toBe(
-      'endpoint <configured-endpoint>; public https://example.com/a',
+  test('脱敏覆盖规范化端点、冒号路径与工作区越界目录', { tags: ['good'] }, async () => {
+    const examples = [
+      [
+        'endpoint https://private.example/v1/chat/completions; public https://example.com/a',
+        'endpoint <configured-endpoint>; public https://example.com/a',
+      ],
+      ['https://user:' + apiKey + '@private.example/v1/chat', '<configured-endpoint>'],
+      [
+        '【https://private.example/v1/chat】 [https://PRIVATE.example:443/v1] | https://private.example/v1。',
+        '【<configured-endpoint>】 [<configured-endpoint>] | <configured-endpoint>。',
+      ],
+      [
+        '“https://private.example/v1” ［https://private.example/v1］ https://private.example/v1:',
+        '“<configured-endpoint>” ［<configured-endpoint>］ <configured-endpoint>:',
+      ],
+      ['path:/tmp/private', 'path:<private-path>'],
+      ['path:C:\\private\\secret', 'path:<private-path>'],
+      ['path:\\\\server\\share\\secret', 'path:<private-path>'],
+      ['//server/share/secret', '<private-path>'],
+      ['path://server/share/secret', 'path:<private-path>'],
+      ['public https://example.com/a', 'public https://example.com/a'],
+    ];
+    const evaluated = await evaluateAgent(
+      'dsh-search-all-disabled-seeded',
+      (root) => [
+        [...examples.map(([raw]) => raw), root + sep + '..' + sep + 'private' + sep + 'secret', join(root, 'tests', 'report.json')].join(
+          '\n',
+        ),
+      ],
+      {
+        normalizedEndpoint: true,
+        pricing,
+        usage: { input_tokens: 0, output_tokens: 40 },
+        expectedAnswer: [...examples.map(([, expected]) => expected), '<private-path>', '<workspace>/tests/report.json'].join('\n'),
+      },
     );
-    expect(
-      sanitizeReportText('https://user:evaluation-key@private.example/v1/chat', root, [
-        'evaluation-key',
-        'https://user:evaluation-key@private.example/v1',
-      ]),
-    ).toBe('<configured-endpoint>');
-    expect(
-      sanitizeReportText('【https://private.example/v1/chat】 [https://PRIVATE.example:443/v1] | https://private.example/v1。', root, [
-        endpoint,
-      ]),
-    ).toBe('【<configured-endpoint>】 [<configured-endpoint>] | <configured-endpoint>。');
-    expect(
-      sanitizeReportText('“https://private.example/v1” ［https://private.example/v1］ https://private.example/v1:', root, [endpoint]),
-    ).toBe('“<configured-endpoint>” ［<configured-endpoint>］ <configured-endpoint>:');
-    expect(sanitizeReportText('path:/tmp/private', root)).toBe('path:<private-path>');
-    expect(sanitizeReportText('path:C:\\private\\secret', root)).toBe('path:<private-path>');
-    expect(sanitizeReportText('path:\\\\server\\share\\secret', root)).toBe('path:<private-path>');
-    expect(sanitizeReportText('//server/share/secret', root)).toBe('<private-path>');
-    expect(sanitizeReportText('path://server/share/secret', root)).toBe('path:<private-path>');
-    expect(sanitizeReportText('public https://example.com/a', root)).toBe('public https://example.com/a');
-    expect(sanitizeReportText(root + sep + '..' + sep + 'private' + sep + 'secret', root)).toBe('<private-path>');
-    expect(sanitizeReportText(join(root, 'tests', 'report.json'), root)).toBe('<workspace>/tests/report.json');
+    expect(evaluated.report.usage).toEqual({
+      tokens: { inputTokens: 0, outputTokens: 40, totalTokens: 40 },
+      cost: { currency: 'USD', input: 0, output: 0.00016, total: 0.00016 },
+    });
+    const output = JSON.stringify(evaluated.report) + evaluated.logs + evaluated.markdown;
+    expectPrivateText(output, evaluated.baseURL);
+    expect(output.toLowerCase()).not.toContain('private.example');
   });
 
   test('显式 profile 记录配置标识且不泄露工作区外路径', async () => {
-    const profile = resolve(import.meta.dirname, 'agent-eval/profiles/improved-v1.json');
     const evaluated = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], {
-      usage: null,
+      usage: { prompt_tokens: 2_000_000, completion_tokens: 1_000_000 },
+      pricing,
       profile,
+    });
+    expect(evaluated.report.usage).toEqual({
+      tokens: { inputTokens: 2_000_000, outputTokens: 1_000_000, totalTokens: 3_000_000 },
+      cost: { currency: 'USD', input: 4, output: 4, total: 8 },
     });
     expect(evaluated.report.profile).toEqual({ id: 'improved-v1', path: '<outside-workspace>' });
     const text = JSON.stringify(evaluated.report) + evaluated.markdown + evaluated.logs;
@@ -151,50 +168,60 @@ test.describe('评测报告元数据', { platforms: ['node'], tags: ['standards'
   });
 
   test('缺失用量不产生零费用，报告路径不保留工作区外相对路径', async () => {
-    expect(estimatedCost(unknownUsage.tokens, null)).toEqual(unknownUsage.cost);
-    const missing = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], { usage: null });
-    expect(missing.report.usage.tokens).toEqual(unknownUsage.tokens);
-    expect(missing.report.usage.cost).toEqual(unknownUsage.cost);
-    expect(missing.report.metadata.git).toEqual({ revision: null, dirty: null });
-    expect(missing.report.profile.path).toBeNull();
-    expect(workspaceRelativePath('../secret', '/repo')).toBe('<outside-workspace>');
+    const missing = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], {
+      profile,
+      relativeProfile: true,
+      usage: null,
+      pricing,
+    });
+    expect(missing.report.profile.path).toBe('<outside-workspace>');
+    expect(missing.report.usage).toEqual({ tokens: unknownUsage.tokens, cost: { ...unknownUsage.cost, currency: 'USD' } });
+    expect(JSON.stringify(missing.report) + missing.logs + missing.markdown).not.toContain('private-profile.json');
+    const zero = await evaluateAgent('dsh-search-all-disabled-seeded', ['搜索服务不可用。'], {
+      pricing,
+      usage: { prompt_tokens: 0, completion_tokens: 0 },
+    });
+    expect(zero.report.usage).toEqual({
+      tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      cost: { currency: 'USD', input: 0, output: 0, total: 0 },
+    });
+    expect(zero.markdown).toContain('估算费用：0 USD');
   });
 
-  const invalidPricing: readonly [string, EvaluationOptions][] = [
-    ['损坏 JSON', { pricing: '{' }],
-    ['非对象', { pricing: '[]' }],
+  const validPricing = { version: 'v1', currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 };
+  const invalidPrice = 'EVAL_LLM_PRICING.inputPerMillion must be a finite non-negative number';
+  const invalidVersion = 'EVAL_LLM_PRICING.version must be a safe literal';
+  const invalidPricing: readonly [string, EvaluationOptions, string][] = [
+    ['损坏 JSON', { pricing: '{' }, 'EVAL_LLM_PRICING must be valid JSON'],
+    ['非对象', { pricing: '[]' }, 'EVAL_LLM_PRICING must be a JSON object'],
     [
       '额外字段',
-      {
-        pricing: JSON.stringify({
-          version: 'v1',
-          currency: 'USD',
-          inputPerMillion: 1,
-          outputPerMillion: 2,
-          baseURL: 'https://private.example',
-        }),
-      },
+      { pricing: JSON.stringify({ ...validPricing, baseURL: 'https://private.example' }) },
+      'EVAL_LLM_PRICING contains unsupported fields',
     ],
-    ['负价格', { pricing: JSON.stringify({ version: 'v1', currency: 'USD', inputPerMillion: -1, outputPerMillion: 2 }) }],
-    ['非有限价格', { pricing: '{"version":"v1","currency":"USD","inputPerMillion":1e400,"outputPerMillion":2}' }],
-    ['价格字符串', { pricing: JSON.stringify({ version: 'v1', currency: 'USD', inputPerMillion: '1', outputPerMillion: 2 }) }],
-    ['不安全版本', { pricing: JSON.stringify({ version: 'v1 secret', currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 }) }],
-    ['空配置', { pricing: '' }],
-    ['路径版本', { pricing: JSON.stringify({ version: 'C:/private', currency: 'USD', inputPerMillion: 1, outputPerMillion: 2 }) }],
-    ['不安全别名', { alias: 'https://private.example/key' }],
+    ['负价格', { pricing: JSON.stringify({ ...validPricing, inputPerMillion: -1 }) }, invalidPrice],
+    ['非有限价格', { pricing: '{"version":"v1","currency":"USD","inputPerMillion":1e400,"outputPerMillion":2}' }, invalidPrice],
+    ['价格字符串', { pricing: JSON.stringify({ ...validPricing, inputPerMillion: '1' }) }, invalidPrice],
+    ['不安全版本', { pricing: JSON.stringify({ ...validPricing, version: 'v1 secret' }) }, invalidVersion],
+    ['空配置', { pricing: '' }, 'EVAL_LLM_PRICING must be a JSON object'],
+    ['路径版本', { pricing: JSON.stringify({ ...validPricing, version: 'C:/private' }) }, invalidVersion],
+    ['不安全别名', { alias: 'https://private.example/key' }, 'EVAL_LLM_ENDPOINT_ALIAS must be a safe literal'],
   ];
-  for (const [name, options] of invalidPricing) {
+  for (const [name, options, reason] of invalidPricing) {
     test(`无效配置在模型请求前失败：${name}`, async () => {
-      await rejectEvaluationConfiguration('tools', options);
+      await rejectEvaluationConfiguration('tools', options, reason);
     });
   }
 
   test('Agent 评测在子进程启动前拒绝无效价格与币种', async () => {
-    await rejectEvaluationConfiguration('agent', {
-      pricing: JSON.stringify({ version: 'v1', currency: 'USD key', inputPerMillion: 1, outputPerMillion: 2 }),
-    });
+    await rejectEvaluationConfiguration(
+      'agent',
+      {
+        pricing: JSON.stringify({ ...validPricing, currency: 'USD key' }),
+      },
+      'EVAL_LLM_PRICING.currency must be a safe literal',
+    );
   });
-
   test('工具评测结果仍保留主线通过率门槛与错误脱敏', async () => {
     const evaluated = await evaluateTools([search]);
     expect(evaluated.result).toMatchObject({

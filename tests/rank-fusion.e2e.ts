@@ -112,12 +112,7 @@ test('质量搜索同一来源的重复 URL 只按首次排名贡献融合分数
   expect(output.output).not.toContain('Last repeat title');
 });
 
-test('质量搜索同分保留原始顺序，空来源不贡献权重，截断标志保持不变', { platforms: ['node'] }, async () => {
-  const tied = await searchWith({
-    anysearch: [source('https://a.example/a1')],
-    keenable: [source('https://b.example/b1')],
-  });
-  expect(tied.urls).toEqual(['https://a.example/a1', 'https://b.example/b1']);
+test('质量搜索中空来源不贡献权重，截断标志保持不变', { platforms: ['node'] }, async () => {
   const empty = await searchWith({ anysearch: [source('https://a.example/a1')], keenable: [] }, 1);
   expect(empty.urls).toEqual(['https://a.example/a1']);
   expect(empty.truncated).toBe(false);

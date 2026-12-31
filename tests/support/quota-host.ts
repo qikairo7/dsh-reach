@@ -12,6 +12,7 @@ type CredentialSource = ((reference: string) => string | undefined) | Readonly<R
 type CredentialReader = (reference: string) => string | undefined;
 
 export interface RegisterOptions {
+  readonly onQuotaSettled?: (completed: boolean) => void;
   readonly searchProvider?: Provider;
   readonly mode?: NetworkMode;
   readonly zhihuBaseURL?: string;
@@ -79,11 +80,11 @@ interface RuntimeHandle {
 }
 
 export const resultUrl = 'https://example.org/quota-result';
-export const start = Date.UTC(2042, 0, 1, 4);
+let nextQuotaDay = 1;
 const QUOTA_PATH = '/dsh-reach/quotas';
 const REFERENCE = 'DSH_E2E_QUOTA_BEHAVIOR';
 
-async function startHttpHost(): Promise<HttpHostServer> {
+async function startHttpHost(onQuotaSettled: RegisterOptions['onQuotaSettled']): Promise<HttpHostServer> {
   const routes = new Map<string, RouteRegistration>();
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -93,10 +94,17 @@ async function startHttpHost(): Promise<HttpHostServer> {
       res.end('not found');
       return;
     }
-    void Promise.resolve(route.handler(req, res)).catch(() => {
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
-      if (!res.writableEnded) res.end('error');
-    });
+    const settled = pathname === QUOTA_PATH ? onQuotaSettled : undefined;
+    void Promise.resolve()
+      .then(() => route.handler(req, res))
+      .then(
+        () => settled?.(true),
+        () => {
+          settled?.(false);
+          if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });
+          if (!res.writableEnded) res.end('error');
+        },
+      );
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -298,6 +306,7 @@ async function createRuntime(options: RuntimeOptions): Promise<RuntimeHandle> {
 
 export interface Scenario {
   now: number;
+  readonly beijingMidnight: number;
   remaining: number;
   probes: string[];
   searches: string[];
@@ -336,7 +345,7 @@ export async function register(state: Scenario, credential: CredentialSource, op
   const reference = options.credentialReference ?? REFERENCE;
   const configuredSearchProvider = options.searchProvider ?? 'tavily';
   const reader = credentialReader(credential);
-  const server = await startHttpHost();
+  const server = await startHttpHost(options.onQuotaSettled);
   const main = await createRuntime({
     clock: state,
     credential: reader,
@@ -416,7 +425,15 @@ export const endpoints = new Map<string, Provider>([
 ]);
 
 export async function withNetwork(run: (state: Scenario) => Promise<void>) {
-  const state: Scenario = { now: start, remaining: 100, probes: [], searches: [] };
+  const day = nextQuotaDay;
+  nextQuotaDay += 2;
+  const state: Scenario = {
+    now: Date.UTC(2042, 0, day, 4),
+    beijingMidnight: Date.UTC(2042, 0, day, 16),
+    remaining: 100,
+    probes: [],
+    searches: [],
+  };
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input).pathname;

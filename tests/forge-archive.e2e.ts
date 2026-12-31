@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/forge-archive.ts');
@@ -145,8 +146,18 @@ function fixture() {
   };
 }
 
-function run(args: string[]) {
-  return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+function run(args: string[], mockGh?: string) {
+  const command = mockGh ? ['--import', pathToFileURL(mockGh).href, cli, ...args, '--gh', mockGh] : [cli, ...args];
+  const result = spawnSync(process.execPath, command, { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status === null) throw new Error('Archive CLI terminated by ' + result.signal);
+  return result;
+}
+
+function rejected(args: string[], reason: RegExp, mockGh?: string) {
+  const result = run(args, mockGh);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, reason);
 }
 
 function withTemp(fn: (dir: string) => void) {
@@ -164,26 +175,34 @@ function writeMockGh(dir: string, spec: object) {
   writeFileSync(specPath, JSON.stringify(spec));
   writeFileSync(
     script,
-    [
-      "import { readFileSync } from 'node:fs';",
-      `const spec = JSON.parse(readFileSync(${JSON.stringify(specPath)}, 'utf8'));`,
-      'const args = process.argv.slice(2);',
-      "if (args.includes('graphql')) {",
-      "  const cursorArg = args.find((a) => a.startsWith('cursor=')) || '';",
-      '  const cursor = cursorArg.slice(7);',
-      "  const queryArg = args.find((a) => a.startsWith('query=')) || '';",
-      "  const kind = queryArg.includes('repository(') ? 'list' : queryArg.includes('... on DiscussionComment') ? 'replies' : 'comments';",
-      '  const table = (spec.gqlPages || {})[kind] || {};',
-      '  const step = table[cursor];',
-      "  if (step && step.exitCode) { process.stderr.write(step.stderr || 'gh error'); process.exit(step.exitCode); }",
-      '  process.stdout.write(JSON.stringify(step ? step.body : {}));',
-      '} else {',
-      "  const endpoint = args.filter((a) => a.startsWith('/'))[0];",
-      '  const pages = (spec.rest || {})[endpoint];',
-      "  if (!pages) { process.stderr.write('unmapped endpoint ' + endpoint); process.exit(2); }",
-      '  process.stdout.write(JSON.stringify(pages));',
-      '}',
-    ].join('\n'),
+    `
+    import cp from 'node:child_process';
+    import { readFileSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { fileURLToPath } from 'node:url';
+    const spec = JSON.parse(readFileSync(${JSON.stringify(specPath)}, 'utf8'));
+    const script = fileURLToPath(import.meta.url);
+    if (process.argv[1] === script) {
+      const args = process.argv.slice(2);
+      const cursor = args.find(a => a.startsWith('cursor='))?.slice(7) ?? '';
+      const query = args.find(a => a.startsWith('query=')) ?? '';
+      const kind = query.includes('repository(') ? 'list' : query.includes('... on DiscussionComment') ? 'replies' : 'comments';
+      const step = spec.gqlPages[kind][cursor];
+      if (step.exitCode) process.exit(step.exitCode);
+      process.stdout.write(JSON.stringify(step.body));
+    } else {
+      const spawn = cp.spawnSync;
+      cp.spawnSync = (command, [target, ...args], options) => {
+        if (command !== process.execPath || target !== script || args[0] !== 'api') throw new Error('Unexpected gh command');
+        if (args[1] === 'graphql') return spawn(command, [target, ...args], options);
+        if (!args.includes('--paginate') || !args.includes('--slurp')) throw new Error('Missing pagination flags');
+        const pages = spec.rest[args.find(a => a.startsWith('/'))];
+        if (!pages) throw new Error('Unexpected endpoint');
+        return { status: 0, stdout: JSON.stringify(pages) };
+      };
+      syncBuiltinESMExports();
+    }
+    `,
   );
   chmodSync(script, 0o755);
   return script;
@@ -245,35 +264,35 @@ test.describe('GitHub 决策档案离线验收', { platforms: ['node'], tags: ['
       assert.ok(!JSON.stringify(search).includes('回复意见'));
       assert.ok(existsSync(join(restored, 'INDEX.md')));
 
-      assert.notEqual(run(['capture', '--from', from, '--out', archive]).status, 0);
+      rejected(['capture', '--from', from, '--out', archive], /已存在/u);
       assert.equal(readFileSync(archive, 'utf8'), raw);
-      assert.notEqual(run(['restore', '--in', archive, '--out', restored]).status, 0);
+      rejected(['restore', '--in', archive, '--out', restored], /已存在/u);
 
       const broken = JSON.parse(raw);
       broken.records.pulls[0].title = '被篡改';
       writeFileSync(archive, JSON.stringify(broken));
-      assert.notEqual(run(['verify', '--in', archive]).status, 0);
-      assert.notEqual(run(['restore', '--in', archive, '--out', join(dir, 'bad')]).status, 0);
+      rejected(['verify', '--in', archive], /sha256 校验失败/u);
+      rejected(['restore', '--in', archive, '--out', join(dir, 'bad')], /sha256 校验失败/u);
       const { sha256: _old, ...tampered } = broken;
       writeFileSync(archive, JSON.stringify({ ...tampered, sha256: createHash('sha256').update(JSON.stringify(tampered)).digest('hex') }));
-      assert.notEqual(run(['verify', '--in', archive]).status, 0);
+      rejected(['verify', '--in', archive], /未批准的字段/u);
       assert.ok(!existsSync(join(dir, 'bad')));
       const malformed = join(dir, 'malformed.json');
       writeFileSync(malformed, JSON.stringify({ ...fixture(), reviews: {} }));
-      assert.notEqual(run(['capture', '--from', malformed, '--out', join(dir, 'incomplete.json')]).status, 0);
+      rejected(['capture', '--from', malformed, '--out', join(dir, 'incomplete.json')], /reviews 必须是数组/u);
 
       const badFk = JSON.parse(raw);
       badFk.records.comments[0].parentId = 999999;
       const { sha256: _omit, ...body } = badFk;
       badFk.sha256 = createHash('sha256').update(JSON.stringify(body)).digest('hex');
       writeFileSync(archive, JSON.stringify(badFk));
-      assert.notEqual(run(['verify', '--in', archive]).status, 0);
+      rejected(['verify', '--in', archive], /parentId/u);
 
       const orphan = fixture();
       orphan.issueComments[0].issue_url = 'https://api.github.com/repos/qikairo7/dsh-reach/issues/999';
       const orphanFrom = join(dir, 'orphan.json');
       writeFileSync(orphanFrom, JSON.stringify(orphan));
-      assert.notEqual(run(['capture', '--from', orphanFrom, '--out', join(dir, 'orphan.json.out')]).status, 0);
+      rejected(['capture', '--from', orphanFrom, '--out', join(dir, 'orphan.json.out')], /父对象不存在/u);
     });
   });
 
@@ -298,6 +317,7 @@ test.describe('GitHub 决策档案离线验收', { platforms: ['node'], tags: ['
       const d = f.discussions[0];
       interface Page {
         body: Record<string, unknown>;
+        exitCode?: number;
       }
       type CursorTable = Record<string, Page>;
       interface Spec {
@@ -325,12 +345,14 @@ test.describe('GitHub 决策档案离线验收', { platforms: ['node'], tags: ['
           comments: {
             '': { body: { data: { node: { comments: conn(d.comments.nodes, false, null, 1) } } } },
           },
-          replies: {},
+          replies: {
+            '': { body: { data: { node: { replies: conn(d.comments.nodes[0].replies.nodes, false, null, 1) } } } },
+          },
         },
       };
       const gh = writeMockGh(dir, okSpec);
       const archive = join(dir, 'live.json');
-      const cap = run(['capture', '--gh', gh, '--out', archive]);
+      const cap = run(['capture', '--out', archive], gh);
       assert.equal(cap.status, 0, cap.stderr);
       assert.equal(run(['verify', '--in', archive]).status, 0);
       const saved = JSON.parse(readFileSync(archive, 'utf8'));
@@ -338,29 +360,32 @@ test.describe('GitHub 决策档案离线验收', { platforms: ['node'], tags: ['
       assert.equal(saved.records.issues.length, 1);
       assert.equal(saved.records.discussions.length, 2);
 
-      const failCase = (name: string, mutate: (s: Spec) => void) => {
+      const failCase = (name: string, reason: RegExp, mutate: (s: Spec) => void) => {
         const next = structuredClone(okSpec);
         mutate(next);
         writeMockGh(dir, next);
         const out = join(dir, `${name}.json`);
-        assert.notEqual(run(['capture', '--gh', gh, '--out', out]).status, 0, name);
+        rejected(['capture', '--out', out], reason, gh);
         assert.ok(!existsSync(out), name);
       };
-      failCase('total-mismatch', (s) => {
+      failCase('total-mismatch', /totalCount 变化/u, (s) => {
         discussionsOf(s.gqlPages.list.C1).totalCount = 3;
       });
-      failCase('stuck-cursor', (s) => {
+      failCase('stuck-cursor', /游标未推进/u, (s) => {
         discussionsOf(s.gqlPages.list['']).pageInfo.endCursor = '';
       });
-      failCase('rest-dup-id', (s) => {
+      failCase('rest-dup-id', /重复主键/u, (s) => {
         s.rest['/repos/qikairo7/dsh-reach/issues/comments?per_page=100'][0].push({
           ...(s.rest['/repos/qikairo7/dsh-reach/issues/comments?per_page=100'][0][0] as object),
         });
       });
-      failCase('graphql-errors', (s) => {
+      failCase('gh-exit', /gh api 请求失败，状态 2/u, (s) => {
+        s.gqlPages.list[''].exitCode = 2;
+      });
+      failCase('graphql-errors', /GraphQL discussions 请求失败/u, (s) => {
         s.gqlPages.list = { '': { body: { errors: [{ message: 'rate limit' }], data: { repository: null } } } };
       });
-      failCase('reply-too-many', (s) => {
+      failCase('reply-too-many', /回复漏页/u, (s) => {
         const nodes = commentsOf(s.gqlPages.comments['']).nodes as Array<{ replies: { totalCount: number } }>;
         nodes[0].replies.totalCount = 5;
       });

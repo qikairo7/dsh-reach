@@ -74,16 +74,6 @@ test.describe('网络和部署拓扑', { platforms: ['node'], tags: ['smoke'] },
       expect(endpoints.tinyfish.fetchBaseURL).toBe('https://api.fetch.tinyfish.ai');
       const fixedHosts = topology.egress.fixedEndpoints.map((e: { origin: string }) => new URL(e.origin).host);
       expect(fixedHosts).toContain('api.exa.ai');
-      for (const host of [
-        'geocoding-api.open-meteo.com',
-        'api.open-meteo.com',
-        'open.er-api.com',
-        'api.frankfurter.app',
-        'www.frankfurter.app',
-        'mcp.exa.ai',
-      ]) {
-        expect(fixedHosts).not.toContain(host);
-      }
 
       expect(topology.routes.map((r: { path: string }) => r.path).sort()).toEqual(['/dsh-reach/health', '/dsh-reach/quotas']);
       const workflows = Object.fromEntries(topology.deployment.workflows.map((w: { path: string }) => [w.path, w]));

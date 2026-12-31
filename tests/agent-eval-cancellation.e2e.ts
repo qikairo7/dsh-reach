@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { expect, test } from 'e2e';
 
-test('一个评测 worker 依赖失败时停止其他 worker，且不再领取后续用例', async () => {
+test('一个评测 worker 依赖失败时停止其他 worker，且不再领取后续用例', { platforms: ['node'] }, async () => {
   test.setTimeout(45_000);
   const parent = join(import.meta.dirname, '../.e2e');
   mkdirSync(parent, { recursive: true });

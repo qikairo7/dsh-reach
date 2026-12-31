@@ -57,7 +57,7 @@ function httpConfig() {
 }
 
 test.describe('服务商凭据与响应处理', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('公开搜索错误区分鉴权、站点拦截与限流并隐藏上游响应内容', async () => {
+  test('公开搜索错误区分鉴权、站点拦截与限流并隐藏上游响应内容', { tags: ['good'] }, async () => {
     const scenarios = [
       [1, 'forbidden: invalid api key', 'authentication rejected'],
       [401, '403 forbidden: invalid api key', 'authentication rejected'],
@@ -127,7 +127,7 @@ test.describe('服务商凭据与响应处理', { platforms: ['node'], tags: ['s
     );
   });
 
-  test('direct fetch 接受 204 和 205 响应而不产生运行时 TypeError', async () => {
+  test('direct fetch 接受 204 和 205 响应而不产生运行时 TypeError', { tags: ['good'] }, async () => {
     for (const status of [204, 205]) {
       const url = `https://example.org/empty-${status}`;
       await withPublicToolRuntime(
@@ -147,7 +147,7 @@ test.describe('服务商凭据与响应处理', { platforms: ['node'], tags: ['s
 });
 
 test.describe('宿主代理请求', { platforms: ['node'], tags: ['smoke'] }, () => {
-  test('抓取通过代理发送无请求体 GET，搜索通过代理发送查询 POST', async () => {
+  test('抓取通过代理发送无请求体 GET，搜索通过代理发送查询 POST', { tags: ['good'] }, async () => {
     const pageURL = 'https://example.com/default';
     await withKey(async () => {
       await withPublicToolRuntime(

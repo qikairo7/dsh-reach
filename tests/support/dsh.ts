@@ -306,21 +306,13 @@ function networkLogPath(): string {
 }
 
 export async function networkLogSize(): Promise<number> {
-  try {
-    return (await stat(networkLogPath())).size;
-  } catch {
-    return 0;
-  }
+  return (await stat(networkLogPath())).size;
 }
 
 export async function networkLogSince(offset: number): Promise<string> {
-  try {
-    const content = await readFile(networkLogPath(), 'utf8');
-    return Buffer.from(content, 'utf8').subarray(offset).toString('utf8');
-  } catch (error) {
-    if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return '';
-    throw error;
-  }
+  const content = await readFile(networkLogPath());
+  if (content.length < offset) throw new Error('Network log was truncated during the test');
+  return content.subarray(offset).toString('utf8');
 }
 
 export async function saveSettingsEvidence(

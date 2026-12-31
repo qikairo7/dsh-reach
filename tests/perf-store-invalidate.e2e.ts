@@ -6,22 +6,38 @@ import { Readable } from 'node:stream';
 import { test } from 'e2e';
 import { endpoints, fresh, quotaBody, register, resultUrl, withNetwork, type QuotaHost, type Scenario } from './support/quota-host.ts';
 
-async function withDirectQuota(state: Scenario, run: () => Promise<void>) {
+async function withDirectQuota(state: Scenario, run: () => Promise<QuotaHost>) {
   const lookup = dns.lookup;
   const request = https.request;
   const direct: string[] = [];
+  const approved = new Map([
+    ['api.tavily.com', ['203.0.113.42', '203.0.113.43']],
+    ['api.firecrawl.dev', ['203.0.113.54', '203.0.113.55']],
+  ]);
   try {
-    Object.assign(dns, { lookup: async () => [{ address: '203.0.113.42', family: 4 }] });
+    Object.assign(dns, {
+      async lookup(hostname: string) {
+        const addresses = approved.get(hostname);
+        assert.ok(addresses);
+        return addresses.map((address) => ({ address, family: 4 }));
+      },
+    });
     syncBuiltinESMExports();
     Object.assign(https, {
       request(options: https.RequestOptions, callback: (message: Readable) => void) {
         const path = String(options.path);
+        direct.push(path);
         const provider = endpoints.get(path);
         assert.ok(provider === 'tavily' || provider === 'firecrawl');
-        assert.equal(options.hostname, provider === 'tavily' ? 'api.tavily.com' : 'api.firecrawl.dev');
+        const hostname = provider === 'tavily' ? 'api.tavily.com' : 'api.firecrawl.dev';
+        assert.equal(options.hostname, hostname);
+        const connect = options.lookup;
+        assert.ok(connect, '直连必须复用已检查的地址');
+        const addresses = approved.get(hostname);
+        assert.ok(addresses);
+        const all = direct.length % 2 === 1;
         assert.ok(options.headers && 'authorization' in options.headers);
         assert.equal(options.headers.authorization, 'Bearer fixture-matrix');
-        direct.push(path);
         state.probes.push(path + ' fixture-matrix');
         const message = Object.assign(Readable.from([Buffer.from(JSON.stringify(quotaBody(provider, state.remaining)))]), {
           statusCode: 200,
@@ -29,11 +45,26 @@ async function withDirectQuota(state: Scenario, run: () => Promise<void>) {
         });
         return {
           on: () => undefined,
-          end: () => queueMicrotask(() => callback(message)),
+          end: () =>
+            connect(hostname, { all }, (error, address, family) => {
+              assert.ifError(error);
+              if (all)
+                assert.deepEqual(
+                  address,
+                  addresses.map((ip) => ({ address: ip, family: 4 })),
+                );
+              else assert.deepEqual([address, family], [addresses[0], 4]);
+              queueMicrotask(() => callback(message));
+            }),
         };
       },
     });
-    await run();
+    const host = await run();
+    approved.set('api.tavily.com', ['127.0.0.1']);
+    state.now += 60_000;
+    const calls = direct.length;
+    assert.partialDeepStrictEqual(await host.quota('tavily'), { ok: false, code: 'WEB_PRIVATE_URL' });
+    assert.equal(direct.length, calls);
     assert.equal(direct.filter((path) => path === '/usage').length, 18);
     assert.equal(direct.filter((path) => path === '/v2/team/credit-usage').length, 1);
   } finally {
@@ -76,6 +107,7 @@ test.describe('消费后的配额缓存范围', { platforms: ['node'], tags: ['s
         for (const host of hosts) assert.partialDeepStrictEqual(await host.quota('firecrawl', 1), { remaining: 100, cached: true });
         assert.partialDeepStrictEqual(await other.quota('tavily', 1), { remaining: 100, cached: true });
         assert.equal(state.probes.length, 58);
+        return hosts[2];
       });
     });
   });
@@ -117,9 +149,8 @@ test.describe('消费后的配额缓存范围', { platforms: ['node'], tags: ['s
 });
 
 test.describe('配额失效性能', { platforms: ['node'], tags: ['perf'] }, () => {
-  test('600 个知乎凭据消费后，20 次搜索的总耗时低于等次数缓存读取的 8 倍', async () => {
+  test('600 个知乎凭据消费后，20 次搜索的总耗时低于等次数缓存读取的 8 倍', { tags: ['good'] }, async () => {
     await withNetwork(async (state) => {
-      state.now = Date.UTC(2042, 0, 7, 4);
       let index = 0;
       const seed = await register(state, () => 'fixture-load-' + index, { searchProvider: 'zhihu' });
       for (; index < 600; index += 1) {

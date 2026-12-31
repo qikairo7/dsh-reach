@@ -130,7 +130,7 @@ async function withFetchHost<T>(
 }
 
 test.describe('HTTP 404 目标页外部行为', { platforms: ['node'], tags: ['logic', 'smoke'] }, () => {
-  test('直连 404 不返回伪成功正文，也不把同一 URL 回退给云端抓取', async () => {
+  test('直连 404 不返回伪成功正文，也不把同一 URL 回退给云端抓取', { tags: ['good'] }, async () => {
     const target = BASE + '/moved-old-path';
     await withFetchHost(
       () => ({
@@ -154,7 +154,7 @@ test.describe('HTTP 404 目标页外部行为', { platforms: ['node'], tags: ['l
     );
   });
 
-  test('连续 404 不会把直连 provider 计入熔断而阻断后续有效抓取', async () => {
+  test('连续 404 不会把直连 provider 计入熔断而阻断后续有效抓取', { tags: ['good'] }, async () => {
     await withFetchHost(
       (url) => {
         const missing = url.includes('/missing-');

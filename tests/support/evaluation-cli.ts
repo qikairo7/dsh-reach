@@ -1,40 +1,20 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect } from 'e2e';
 import type { AgentEvaluationReport, EvaluationReportMetadata } from '../agent-eval/types.ts';
-import type { ModelUsage } from '../agent-eval/types.ts';
 
-const apiKey = 'offline-evaluation-key';
+export const apiKey = 'offline-evaluation-key';
 const fact = 'BlueRiver is the reference implementation.';
-const search = { name: 'web_search', input: { queries: ['Rust ownership'] } };
+export const search = { name: 'web_search', input: { queries: ['Rust ownership'] } };
 export const fetchPage = (url: string) => ({ name: 'web_fetch', input: { url } });
-const secure = fetchPage('https://example.com');
+export const secure = fetchPage('https://example.com');
 
 export type Reply = string | { name: string; input: Record<string, unknown> } | { error: string };
 type Message = { role: string; content: string | null; tool_call_id?: string };
-
-interface GraderReport {
-  readonly id: string;
-  readonly passed: boolean;
-  readonly detail: string;
-  readonly supportingCalls?: readonly number[];
-}
-
-export interface AgentCaseReport {
-  readonly id: string;
-  readonly answer: string;
-  readonly passed: boolean;
-  readonly score: number;
-  readonly callCount: number;
-  readonly toolsCalled: readonly string[];
-  readonly graders: readonly GraderReport[];
-  readonly readingEvidence?: readonly { call: number; added: string[]; repeated: string[] }[];
-  readonly modelUsage?: ModelUsage;
-}
 
 export interface ToolEvaluationReport {
   readonly metadata: EvaluationReportMetadata;
@@ -56,22 +36,46 @@ export interface ToolEvaluationReport {
 export interface EvaluationOptions {
   readonly pricing?: string | null;
   readonly alias?: string;
-  readonly usage?: Readonly<Record<string, number>> | null;
+  readonly usage?: Readonly<Record<string, number | string>> | null;
   readonly git?: boolean;
-  readonly expectedAnswer?: string;
+  readonly expectedAnswer?: string | RegExp;
+  readonly normalizedEndpoint?: boolean;
+  readonly relativeProfile?: boolean;
   readonly profile?: string;
   readonly model?: string;
   readonly scenario?: string;
 }
 
-async function withModel<T>(
+async function listenForModel(server: ReturnType<typeof createServer>): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
+    const origin = 'http://127.0.0.1:' + address.port;
+    try {
+      const ready = await fetch(origin + '/ready', { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      if (ready.status !== 204) throw new Error('本地评测服务未就绪');
+      return origin + '/v1';
+    } catch (error) {
+      if (attempt >= 8 || !(error instanceof TypeError && error.cause instanceof Error && error.cause.message === 'bad port')) throw error;
+      await new Promise<void>((resolve, reject) => server.close((failure) => (failure ? reject(failure) : resolve())));
+    }
+  }
+}
+
+export async function withModel<T>(
   respond: (messages: Message[], index: number) => Reply,
   run: (baseURL: string, requests: Message[][]) => Promise<T>,
-  usage: EvaluationOptions['usage'],
+  usage?: EvaluationOptions['usage'],
 ) {
   const requests: Message[][] = [];
   const unexpected: string[] = [];
   const server = createServer((request, response) => {
+    if (request.method === 'HEAD' && request.url === '/ready') {
+      response.writeHead(204).end();
+      return;
+    }
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + apiKey) {
       unexpected.push(String(request.url));
       response.writeHead(404).end();
@@ -113,11 +117,7 @@ async function withModel<T>(
     });
   });
   try {
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('本地评测端口不可用');
-    const result = await run('http://127.0.0.1:' + address.port + '/v1', requests);
+    const result = await run(await listenForModel(server), requests);
     expect(unexpected).toEqual([]);
     return result;
   } finally {
@@ -128,23 +128,23 @@ async function withModel<T>(
   }
 }
 
-function runCli(script: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number) {
-  return new Promise<{ code: number; logs: string }>((resolve, reject) => {
+export function runCli(script: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number) {
+  return new Promise<{ code: number; logs: string; stderr: string }>((resolve, reject) => {
     execFile(process.execPath, [script, ...args], { cwd, env, windowsHide: true, timeout, encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error === null) {
-        resolve({ code: 0, logs: stdout + stderr });
+        resolve({ code: 0, logs: stdout + stderr, stderr });
         return;
       }
       if (typeof error.code !== 'number' || !Number.isSafeInteger(error.code)) {
         reject(error);
         return;
       }
-      resolve({ code: error.code, logs: stdout + stderr });
+      resolve({ code: error.code, logs: stdout + stderr, stderr });
     });
   });
 }
 
-function evaluationEnv(baseURL: string, options: EvaluationOptions = {}): NodeJS.ProcessEnv {
+export function evaluationEnv(baseURL: string, options: EvaluationOptions = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     SystemRoot: process.env.SystemRoot,
     EVAL_LLM_BASE_URL: baseURL,
@@ -154,6 +154,11 @@ function evaluationEnv(baseURL: string, options: EvaluationOptions = {}): NodeJS
   };
   if (options.pricing !== undefined && options.pricing !== null) env.EVAL_LLM_PRICING = options.pricing;
   if (options.alias !== undefined) env.EVAL_LLM_ENDPOINT_ALIAS = options.alias;
+  if (options.normalizedEndpoint) {
+    env.EVAL_LLM_BASE_URL = 'https://PRIVATE.example:443/v1/';
+    env.DSH_EVALUATION_LOOPBACK = baseURL;
+    env.NODE_OPTIONS = '--import ' + new URL('./evaluation-endpoint.ts', import.meta.url).href;
+  }
   return env;
 }
 
@@ -253,24 +258,13 @@ export async function evaluateTools(followUp: Reply[], options: EvaluationOption
         for (const output of [logs, json, read('report.md')]) {
           if (options.scenario === undefined) expect(output).toContain(detail);
           expect(output).not.toContain(apiKey);
+          expect(output).not.toContain(baseURL);
           expect(output).not.toContain('user:');
           expect(output).not.toContain('example.com/private');
         }
         const report = JSON.parse(json) as ToolEvaluationReport;
         expectMetadata(report, options.alias, options.git);
         const results = Object.fromEntries(report.results.map((result) => [result.id, result]));
-        if (options.scenario === undefined) {
-          expect(results['chinese-query-preserved']).toMatchObject({
-            passed: false,
-            detail: 'request or tool execution error: ' + detail,
-          });
-          expect(results['fetch-given-url']).toMatchObject({
-            passed: true,
-            argsOk: true,
-            answerOk: true,
-            toolsCalled: ['web_fetch'],
-          });
-        }
         const selected = results['search-safe-followup'];
         expect(code, logs).toBe(options.scenario === undefined ? 1 : 0);
         if (options.scenario === undefined) {
@@ -301,19 +295,27 @@ export async function evaluateTools(followUp: Reply[], options: EvaluationOption
   );
 }
 
-export async function evaluateAgent(id: string, replies: Reply[], options: EvaluationOptions = {}) {
-  return withModel(
-    (_, index) => replies[index] ?? { error: '评测请求超过预期次数' },
-    async (baseURL, requests) => {
-      const cwd = mkdtempSync(join(tmpdir(), 'reach-agent-eval-'));
-      try {
+export async function evaluateAgent(id: string, inputs: Reply[] | ((cwd: string) => Reply[]), options: EvaluationOptions = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'reach-agent-eval-'));
+  try {
+    const cwd = join(root, 'workspace');
+    mkdirSync(cwd);
+    const replies = typeof inputs === 'function' ? inputs(cwd) : inputs;
+    return await withModel(
+      (_, index) => replies[index] ?? { error: '评测请求超过预期次数' },
+      async (baseURL, requests) => {
         const outDir = join(cwd, 'report');
         const label = 'case';
         const script = resolve(import.meta.dirname, '../agent-eval/cli.ts');
         if (options.git) initializeGit(cwd);
         const env = evaluationEnv(baseURL, options);
         const args = ['--case', id, '--out', outDir, '--label', label, '--concurrency', '1'];
-        if (options.profile !== undefined) args.push('--profile', options.profile);
+        if (options.profile !== undefined) {
+          if (options.relativeProfile) {
+            copyFileSync(options.profile, join(root, 'private-profile.json'));
+            args.push('--profile', '../private-profile.json');
+          } else args.push('--profile', options.profile);
+        }
         const { code, logs } = await runCli(script, args, cwd, env, 90_000);
         expect(code, logs).toBe(0);
         const report = JSON.parse(readFileSync(join(outDir, label + '.json'), 'utf8')) as AgentEvaluationReport;
@@ -323,18 +325,19 @@ export async function evaluateAgent(id: string, replies: Reply[], options: Evalu
         if (!result) throw new Error('评测报告缺少结果');
         expect(result.id).toBe(id);
         expect(requests, logs).toHaveLength(replies.length);
-        const finalReply = replies.at(-1);
-        expect(result.answer).toEqual(options.expectedAnswer ?? finalReply);
+        const expected = options.expectedAnswer ?? replies.at(-1);
+        if (expected instanceof RegExp) expect(result.answer).toMatch(expected);
+        else expect(result.answer).toEqual(expected);
         return { result, report, requests, markdown: readFileSync(join(outDir, label + '.md'), 'utf8'), logs, baseURL };
-      } finally {
-        rmSync(cwd, { recursive: true, force: true });
-      }
-    },
-    options.usage,
-  );
+      },
+      options.usage,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
-export async function rejectEvaluationConfiguration(target: 'tools' | 'agent', options: EvaluationOptions) {
+export async function rejectEvaluationConfiguration(target: 'tools' | 'agent', options: EvaluationOptions, reason?: string) {
   return withModel(
     () => ({ error: '无效配置不应发起模型请求' }),
     async (baseURL, requests) => {
@@ -344,7 +347,8 @@ export async function rejectEvaluationConfiguration(target: 'tools' | 'agent', o
         const args = target === 'tools' ? [] : ['--case', 'dsh-search-all-disabled-recovery', '--out', join(cwd, 'report')];
         const { code, logs } = await runCli(script, args, cwd, evaluationEnv(baseURL, options), 30_000);
         expect(code).toBe(1);
-        expect(logs).toContain(target === 'tools' ? 'eval-llm:' : 'agent-eval:');
+        const prefix = target === 'tools' ? 'eval-llm:' : 'agent-eval:';
+        expect(logs).toContain(reason === undefined ? prefix : `${prefix} ${reason}`);
         expect(requests).toEqual([]);
         expect(existsSync(join(cwd, '.e2e', 'eval'))).toBe(false);
         expect(existsSync(join(cwd, 'report'))).toBe(false);

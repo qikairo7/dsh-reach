@@ -48,7 +48,9 @@ function fixture() {
   const result = run(quality, 'gate', base, head, join(cwd, '.git/proposed.patch'), record, '61', '1061', '1');
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('Jev veto');
-  const observed = JSON.parse(readFileSync(record, 'utf8'));
+  const contents = readFileSync(record, 'utf8');
+  for (const output of [contents, result.stdout, result.stderr]) expect(output).not.toMatch(/foo|send|return;|offline/u);
+  const observed = JSON.parse(contents);
   const update = (outcome: object) => {
     writeFileSync(answer, JSON.stringify({ head, evidence: 'review:61', ...outcome }));
     return run(policy, 'record', record, answer);
@@ -143,7 +145,6 @@ test.describe('自适应审查与清理权限', { platforms: ['node'], tags: ['s
     const removed = r.run(quality, 'check', reviewed, r.commit());
     expect(removed.status).toBe(1);
     expect(removed.stderr).toContain('append-only');
-    expect(JSON.stringify(r.observed)).not.toMatch(/foo|send|return;|offline/u);
     r.seed([...r.rows, r.rows[0]]);
     expect(r.run(policy, 'summary').status).toBe(1);
     r.seed([{ ...r.rows[0], decision: { ...r.observed, score: 7 } }]);
