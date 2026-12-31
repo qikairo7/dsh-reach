@@ -377,7 +377,7 @@ function checkGeneratedAndFormat(
   });
 }
 
-function checkQualityAndBudget(root: string, violations: Violation[], details: string[]): void {
+function checkQualityAndBudget(root: string, violations: Violation[], _details: string[]): void {
   const base = resolveBase(root);
   const numstat = git(['diff', '--cached', '--numstat', '-z', '--find-renames', base], root).split('\0');
   let sourceChanged = 0;
