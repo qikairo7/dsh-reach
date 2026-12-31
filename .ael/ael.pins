@@ -42,9 +42,6 @@
         "tests/support/network-security-runtime.ts": {
           "content_hash": "072123c99e77f0847d48b5b31ab0657df1518889d311e7720b3d9bfeb0ab2d6c"
         },
-        "tests/support/safety-e2e.ts": {
-          "content_hash": "3839f96bb70684a1ae0190da223576d43e4c23cb2dc639d7c07765eef5e9c92a"
-        },
         "tests/web-fetch-integration.e2e.ts": {
           "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         }
@@ -71,17 +68,17 @@
         "tests/security-boundaries.e2e.ts": {
           "content_hash": "e07384dff2dc28098f13adebab27faa8f0344cb7cb5f2cbc605711af345f8a4f"
         },
+        "tests/session-and-state.e2e.ts": {
+          "content_hash": "58ae4e1e98c17ab6445e3dd2aa75d9281d45ca52077abc945242c88b04fca189"
+        },
         "tests/settings-main-flow.e2e.ts": {
           "content_hash": "b9403043f8415fca7258658b79d261f21a367c8390e6e4eb41f51b78eee7c4b7"
         },
         "tests/support/packed-startup.ts": {
           "content_hash": "c9c9079e661850592ef28c214f9c16530786674cd4b6cdd6c72e89a08e03204d"
         },
-        "tests/support/quota-host.ts": {
-          "content_hash": "a994bd1f6c706acf9d4bbf50fe96b4febc0931815244196ba3c4b2157ca7f1a8"
-        },
-        "tests/support/safety-e2e.ts": {
-          "content_hash": "3839f96bb70684a1ae0190da223576d43e4c23cb2dc639d7c07765eef5e9c92a"
+        "tests/web-fetch-integration.e2e.ts": {
+          "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         },
         "tests/web-search-integration.e2e.ts": {
           "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
@@ -117,8 +114,8 @@
         "tests/settings-main-flow.e2e.ts": {
           "content_hash": "b9403043f8415fca7258658b79d261f21a367c8390e6e4eb41f51b78eee7c4b7"
         },
-        "tests/support/host-search-routing.ts": {
-          "content_hash": "b37481cf4864dab1f48b0d8cf0fab9e93985c52b14d451c1a325fe16352fe050"
+        "tests/web-fetch-integration.e2e.ts": {
+          "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         },
         "tests/web-search-integration.e2e.ts": {
           "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
@@ -162,14 +159,8 @@
         "scripts/tla/release.tla.ts": {
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
         },
-        "tests/release/install-boundary.ts": {
-          "content_hash": "0a3434c0fc7ea7932ae7085a53858c01f395d4e54898f3d4512c9b4e4d1e1673"
-        },
-        "tests/release/published-verification.ts": {
-          "content_hash": "92187571f5708c73d6d33d5c43a4ec2376513980fd52f4fb5046139d8bcce44e"
-        },
-        "tests/support/release-e2e.ts": {
-          "content_hash": "566cb00df00ebb7e5da44683578cf565be5aead9daccd234538c50f2a962480e"
+        "tests/release-and-contract-smoke.e2e.ts": {
+          "content_hash": "b9039769650b38e8f6ee1abe5f83c87392b9926337fe8b10536035f88675bb0b"
         },
         "tests/web-search-integration.e2e.ts": {
           "content_hash": "1a3373075675e7563dbc705fc9d3dbe326eb72f372947d7938bb187f6e140f12"
@@ -204,8 +195,8 @@
         "tests/security-boundaries.e2e.ts": {
           "content_hash": "e07384dff2dc28098f13adebab27faa8f0344cb7cb5f2cbc605711af345f8a4f"
         },
-        "tests/support/cooldown-worker.ts": {
-          "content_hash": "04995510c668e9d41b12bc815e03db8d4de2229b206165c1562c69404c328657"
+        "tests/web-fetch-integration.e2e.ts": {
+          "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         }
       }
     },
@@ -242,9 +233,6 @@
         "tests/network-security/key-isolation.ts": {
           "content_hash": "0ffbdd4666299d65ae2bd25ab830c96a18909fbe580edbe8006ac8c825f1c8d3"
         },
-        "tests/providers/host-boundaries.ts": {
-          "content_hash": "ad8df684b1ddc45f12d34c4a33486b2e743f7f91bd1a7fb135266c2fb34a1bb4"
-        },
         "tests/security-boundaries.e2e.ts": {
           "content_hash": "e07384dff2dc28098f13adebab27faa8f0344cb7cb5f2cbc605711af345f8a4f"
         },
@@ -254,11 +242,8 @@
         "tests/support/network-security-runtime.ts": {
           "content_hash": "072123c99e77f0847d48b5b31ab0657df1518889d311e7720b3d9bfeb0ab2d6c"
         },
-        "tests/support/providers-e2e.ts": {
-          "content_hash": "03b78fd47a9171fb3405bea866a608f34fad17c1ab99c6d08db0fe1e41f5e121"
-        },
-        "tests/support/safety-e2e.ts": {
-          "content_hash": "3839f96bb70684a1ae0190da223576d43e4c23cb2dc639d7c07765eef5e9c92a"
+        "tests/web-fetch-integration.e2e.ts": {
+          "content_hash": "53acaaebcdfc74238bdf460238b83e4e5e38c37e51a908a975f5c0e047f78dee"
         }
       }
     },

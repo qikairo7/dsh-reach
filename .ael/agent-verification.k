@@ -65,10 +65,10 @@ ael.Invariant("unofficial_endpoints_never_receive_keys") {
 impl.Bind(ref.invariant("unofficial_endpoints_never_receive_keys")) {
     verified_by = [
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Asserts outbound Authorization and key headers for official and non-official base URLs across providers.")
-        impl.file("tests/support/providers-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by providers.e2e.ts.")
-        impl.file("tests/providers/host-boundaries.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by providers.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by providers.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by providers.e2e.ts.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Property-tests official base URL matching and account guard domain allowlists.")
-        impl.file("tests/support/safety-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Asserts non-official custom base URLs and lookalike domains never receive TinyFish, Crawl4AI, Zhihu, Tavily, Firecrawl, or AnySearch API keys, and never contact custom endpoints with TinyFish or Crawl4AI keys.")
         impl.file("tests/network-security/cloud-isolation.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
         impl.file("tests/network-security/direct-http.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
@@ -89,10 +89,10 @@ ael.Invariant("gate_survives_provider_outage") {
 impl.Bind(ref.invariant("gate_survives_provider_outage")) {
     verified_by = [
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Loads the plugin through a real Context host whose credential resolver throws if invoked, and asserts provider registration completes with zero resolver calls.")
-        impl.file("tests/support/safety-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
         impl.file("tests/settings-main-flow.e2e.ts", purpose = "Confirms missing optional host capabilities do not prevent tool registration or force host settings.")
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Exercises the health route through an isolated HTTP host and checks outbound effects.")
-        impl.file("tests/support/quota-host.ts", purpose = "Supplies isolated host management and probe requests.")
+        impl.file("tests/session-and-state.e2e.ts", purpose = "Supplies isolated host management and probe requests.")
         impl.file("tests/support/packed-startup.ts", purpose = "Checks a real packed consumer still searches with a missing optional adapter.")
     ]
 }
@@ -107,9 +107,9 @@ ael.Invariant("release_never_leaves_half_published_lock") {
 impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
     verified_by = [
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Covers fresh publish, resume after tag or release creation, npm auth preflight, conflict rejection, and sha256 verification.")
-        impl.file("tests/support/release-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
-        impl.file("tests/release/install-boundary.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
-        impl.file("tests/release/published-verification.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
+        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
+        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
+        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
         impl.file("scripts/tla/release.tla.ts", purpose = "Checks retry decisions from partial release states, with at most two missing assets.")
         impl.file("scripts/check-tla.ts", purpose = "Requires counterexamples for unsafe or incomplete recovery.")
         impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")

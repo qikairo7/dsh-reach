@@ -1,10 +1,6 @@
 # 历史失败复现
 
-这里的工作区指令和技能是隔离评测素材。先用本地场景检查工具和输入隔离。
-
-```bash
-node scripts/e2e-run.ts --target logic --no-coverage-gate tests/agent-eval.e2e.ts tests/standards-cli.e2e.ts
-```
+这里的工作区指令和技能是隔离评测素材，供公开工具集成测试夹具复用。
 
 ## 运行模型评测
 

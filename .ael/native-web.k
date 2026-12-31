@@ -14,7 +14,7 @@ impl.Bind(ref.invariant("native_site_routing")) {
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Exercises public site routing, fallback and request isolation for Zhihu.")
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Checks native prompt scope and optional skill registration.")
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Checks site constraints and selection across configured search engines.")
-        impl.file("tests/support/host-search-routing.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by host-search-routing.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by host-search-routing.e2e.ts.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Checks explicit cloud selection, rejection before dispatch and unusable page responses.")
         impl.file("tests/web-search-integration.e2e.ts", purpose = "Checks public post identity, disabled paths and failure isolation.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Checks offline parsing with synthetic credentials and intercepted requests.")
@@ -58,7 +58,7 @@ impl.Bind(ref.invariant("shared_retry_deadline")) {
         impl.file("scripts/check-cooldown.ts", purpose = "Checks deadlines and requires counterexamples for three faulty policies.")
         impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Checks independent processes, expiry and absence of raw credentials.")
-        impl.file("tests/support/cooldown-worker.ts", purpose = "Executes a native tool with a synthetic credential in a fresh process.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Executes a native tool with a synthetic credential in a fresh process.")
     ]
     unverified = [
         impl.Gap { reason = "The bounded model assumes atomic publication and a common clock. It does not prove file-system durability or model concurrent requests already in flight." }

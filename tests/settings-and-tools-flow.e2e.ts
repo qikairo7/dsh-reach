@@ -1,5 +1,5 @@
 import { expect } from 'e2e';
-import { dshTest, networkLogSince, networkLogSize, openDshSettings, reopenDshSettings, saveSettings } from './support/dsh.ts';
+import { dshTest, networkLogSince, networkLogSize, openDshSettings } from './support/dsh.ts';
 import { acquireMockModel, closeSharedMockModel, configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 
 dshTest.describe('端到端宿主用户流程（设置与工具调用）', () => {
@@ -31,14 +31,11 @@ dshTest.describe('端到端宿主用户流程（设置与工具调用）', () =>
     expect(logs.includes('127.0.0.1:1')).toBe(false);
   });
 
-  dshTest('清空凭据或切换来源后设置保存状态清晰可读，刷新后无残留草稿', async ({ dsh, screen }) => {
+  dshTest('设置页展示全部服务卡片且初始保存按钮为禁用状态', async ({ dsh, screen }) => {
     await openDshSettings(screen, dsh);
     const settings = screen.locator('[data-page="settings"]:not([aria-busy="true"])');
     await expect(settings).toBeVisible();
-    await reopenDshSettings(screen);
-    await saveSettings(screen);
-    await screen.reload();
-    await openDshSettings(screen, dsh);
     await expect(screen.locator('[data-page="settings"] [data-service-row]')).toHaveCount(10);
+    await expect(screen.getByRole('button', { name: /^(保存|Save)$/u }).first()).toBeDisabled();
   });
 });

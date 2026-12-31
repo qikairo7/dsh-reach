@@ -6,11 +6,16 @@
     "e2e.config.ts",
     "scripts/e2e-run.ts",
     "scripts/e2e-live.ts",
+    "scripts/compatibility-ci.ts",
+    "scripts/eval-llm.ts",
+    "scripts/release-notes.ts",
+    "scripts/verify-tarball.ts",
     "scripts/release/explore.ts",
     "scripts/pre-commit.ts",
     "tests/**/*.e2e.ts",
     "scripts/tla/*.tla.ts",
-    "config/oxlint-contracts.mjs"
+    "config/oxlint-contracts.mjs",
+    "scripts/pr-review/cards.ts"
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
   "ignoreExportsUsedInFile": true,

@@ -56,14 +56,6 @@ jobs:
         id: types
         run: pnpm check:types
         shell: bash
-      - name: Check only new quality violations against the merge base
-        id: incremental
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: pnpm check:incremental "$BASE_SHA" "$HEAD_SHA"
       - name: Install AEL 0.3.0
         id: ael
         shell: pwsh

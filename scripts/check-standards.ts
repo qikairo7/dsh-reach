@@ -20,7 +20,8 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'eval-llm.yml',
   'qa-security.yml',
   'wiki.yml',
-  'windows-process-e2e.yml',
+  'pr-review.yml',
+  'ocr-review.yml',
 ]);
 
 const FORBIDDEN_TOP_LEVEL = new Set(['references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
@@ -365,10 +366,8 @@ function testBoundaryProblems(root: string, files: readonly string[]): string[] 
 const FORBIDDEN_BUREAUCRACY = [
   'scripts/green-zone.ts',
   'scripts/main-gate.ts',
-  'scripts/pr-review/',
   'green-zone.yml',
   'cloud-review.yml',
-  'pr-review.yml',
   'ocr-runtime.yml',
   'config/coverage.ts',
 ];

@@ -32,17 +32,15 @@
 ## 契约规则清单（由 scripts/check-rules.ts 生成，禁止手改）
 
 <!-- RULE_MANIFEST:BEGIN -->
-
-| ID                      | 规则                                     | 执行层 | 执行器                             | 行为承诺                                                                                               |
-| ----------------------- | ---------------------------------------- | ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| no-unit-tests           | 禁止单元测试，只保留集成与端到端行为测试 | lint   | `config/oxlint-contracts.mjs`      | 测试必须从公开入口、宿主或浏览器验证用户可观察行为；禁止 node:test/vitest/jest，禁止 import 内部模块。 |
-| cli-process-tests       | 脚本测试只走子进程 CLI                   | lint   | `config/oxlint-contracts.mjs`      | 测试脚本行为时通过子进程调用脚本入口核对退出码与公开输出，不 import scripts/ 内部函数。                |
-| server-purity           | 服务端运行时不启动子进程                 | lint   | `config/oxlint-contracts.mjs`      | src/ 下业务代码禁止引入 child_process 与 worker_threads；浏览器宿主集成由隔离测试运行器负责。          |
-| no-approval-bureaucracy | 禁止审批回执与绿区分类机器回流           | lint   | `config/oxlint-contracts.mjs`      | 合并只看确定性 CI 检查是否全绿；禁止绿区/红线审批、签名回执、覆盖率百分比门禁。                        |
-| module-direction        | 模块依赖方向与文件行数上限               | check  | `scripts/check-standards.ts`       | 服务端不依赖客户端；运行时文件不超 500 行；仓库文件与目录在白名单内。                                  |
-| official-endpoint-keys  | 凭据只发往对应官方端点                   | test   | `tests/security-boundaries.e2e.ts` | 非官方 baseURL 或伪装域名绝不携带 API Key、Cookie 或登录令牌。                                         |
-| private-network-guard   | 私网与回环地址默认拦截                   | test   | `tests/security-boundaries.e2e.ts` | 公网抓取与云端代抓拒绝私网、回环与内网解析地址，云代抓不携带站点登录态跨域跳转。                       |
-| opt-in-telemetry        | 匿名错误上报默认关闭且脱敏               | test   | `tests/session-and-state.e2e.ts`   | 未经用户在设置页显式开启，不向外部错误平台发送任何请求；开启后仍脱敏本地路径与凭据。                   |
-| manifest-consistency    | 规则清单与执行器锚点一致                 | check  | `scripts/check-rules.ts`           | AGENTS.md 的规则区块与 rule-manifest.json 由清单生成，每条规则的执行器位置与锚点必须真实存在。         |
-
+| ID | 规则 | 执行层 | 执行器 | 行为承诺 |
+| --- | --- | --- | --- | --- |
+| no-unit-tests | 禁止单元测试，只保留集成与端到端行为测试 | lint | `config/oxlint-contracts.mjs` | 测试必须从公开入口、宿主或浏览器验证用户可观察行为；禁止 node:test/vitest/jest，禁止 import 内部模块。 |
+| cli-process-tests | 脚本测试只走子进程 CLI | lint | `config/oxlint-contracts.mjs` | 测试脚本行为时通过子进程调用脚本入口核对退出码与公开输出，不 import scripts/ 内部函数。 |
+| server-purity | 服务端运行时不启动子进程 | lint | `config/oxlint-contracts.mjs` | src/ 下业务代码禁止引入 child_process 与 worker_threads；浏览器宿主集成由隔离测试运行器负责。 |
+| no-approval-bureaucracy | 禁止审批回执与绿区分类机器回流 | lint | `config/oxlint-contracts.mjs` | 合并只看确定性 CI 检查是否全绿；禁止绿区/红线审批、签名回执、覆盖率百分比门禁。 |
+| module-direction | 模块依赖方向与文件行数上限 | check | `scripts/check-standards.ts` | 服务端不依赖客户端；运行时文件不超 500 行；仓库文件与目录在白名单内。 |
+| official-endpoint-keys | 凭据只发往对应官方端点 | test | `tests/security-boundaries.e2e.ts` | 非官方 baseURL 或伪装域名绝不携带 API Key、Cookie 或登录令牌。 |
+| private-network-guard | 私网与回环地址默认拦截 | test | `tests/security-boundaries.e2e.ts` | 公网抓取与云端代抓拒绝私网、回环与内网解析地址，云代抓不携带站点登录态跨域跳转。 |
+| opt-in-telemetry | 匿名错误上报默认关闭且脱敏 | test | `tests/session-and-state.e2e.ts` | 未经用户在设置页显式开启，不向外部错误平台发送任何请求；开启后仍脱敏本地路径与凭据。 |
+| manifest-consistency | 规则清单与执行器锚点一致 | check | `scripts/check-rules.ts` | AGENTS.md 的规则区块与 rule-manifest.json 由清单生成，每条规则的执行器位置与锚点必须真实存在。 |
 <!-- RULE_MANIFEST:END -->

@@ -48,7 +48,9 @@ function stripFlags(argv: readonly string[], names: ReadonlySet<string>): string
 
 const rawUserArgs = process.argv.slice(2);
 enforceLocalFullE2eGate(rawUserArgs);
-const userArgs = stripFlags(rawUserArgs, new Set(['--no-coverage-gate']));
+const userArgs = rawUserArgs
+  .filter((arg) => arg !== '--no-coverage-gate' && !arg.startsWith('--no-coverage-gate=') && arg !== '--fast')
+  .map((arg) => (arg === 'line' && rawUserArgs[rawUserArgs.indexOf(arg) - 1] === '--reporter' ? 'list' : arg));
 if (userArgs.some((arg) => ['--help', '-h', '--version'].includes(arg))) {
   const code = await runChild(process.execPath, [e2eCli, 'run', ...userArgs], process.env);
   process.exit(code);

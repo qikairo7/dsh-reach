@@ -25,7 +25,7 @@ impl.Bind(ref.invariant("cloud_fetch_private_isolation")) {
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Exercises public cloud fetch status, content, redaction and rejection before network access.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Checks cloud credential URLs are refused before sending a request.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Verifies cloud fetch rejects loopback, RFC1918, link-local, credentials, and sensitive query parameters.")
-        impl.file("tests/support/safety-e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
+        impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by safety.e2e.ts.")
         impl.file("tests/web-fetch-integration.e2e.ts", purpose = "Exercises web_fetch and web_search network policy in a real DSH browser session.")
         impl.file("tests/security-boundaries.e2e.ts", purpose = "Verifies offline cloud redirect chains to loopback, RFC1918, link-local, and metadata addresses are rejected without following, controllable lookup rebinding handling on direct fetch, and key isolation against local fake endpoints.")
         impl.file("tests/network-security/cloud-isolation.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by network-security.e2e.ts.")
