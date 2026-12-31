@@ -1,5 +1,4 @@
-import type { BackendRow } from './catalog.ts';
-import type { LocaleText, PluginCtx, RenderNode } from './host.ts';
+import type { LocaleText, PluginCtx } from './host.ts';
 import { createAdvancedSettings } from './page-advanced.ts';
 import { createBackendRenderers } from './page-backend.ts';
 import { createFieldRenderers } from './page-fields.ts';
@@ -30,8 +29,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       setAdvancedTab,
       advancedOpen,
       setAdvancedOpen,
-      openMenu,
-      setOpenMenu,
       messages,
       verifyReadings,
       slotQuotaReadings,
@@ -43,21 +40,12 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       disabled,
     } = useSettingsPage({ React, t, ctx: props.ctx });
 
-    const renderLogo = (backend: BackendRow, className: string): RenderNode =>
-      h('span', {
-        className,
-        'aria-hidden': 'true',
-        dangerouslySetInnerHTML: { __html: backend.logo },
-      });
-
     const { fieldNode, primarySettings } = createFieldRenderers({
       h,
       UI,
       t,
       draft,
       disabled,
-      openMenu,
-      setOpenMenu,
     });
 
     const { backendConfigured, credentialBlock, backendActions, backendView } = createBackendRenderers({
@@ -98,7 +86,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
       credentialBlock,
       backendActions,
       backendView,
-      renderLogo,
     });
 
     const advancedSettings = createAdvancedSettings({
@@ -140,8 +127,9 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           saveFailed: saveFailureText(),
           save: t('save'),
           saving: t('saving'),
+          discard: t('discard'),
         },
-        state: { ...shell, failed: false, saving },
+        state: { ...shell, failed: draft.failureKind === null ? null : saveFailureText(), saving },
         onSave: () => {
           void savePage();
         },
@@ -169,18 +157,6 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
               ),
           services(),
           advancedSettings(),
-          draft.failureKind === null
-            ? null
-            : h(
-                'p',
-                {
-                  key: 'save-failure',
-                  className: 'dshws-note dshws-note-error dshws-page-alert',
-                  role: 'alert',
-                  'data-save-failure': true,
-                },
-                saveFailureText(),
-              ),
         ].filter((node) => node !== null),
       }),
     );

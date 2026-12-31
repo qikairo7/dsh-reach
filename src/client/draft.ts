@@ -255,6 +255,7 @@ export function createDraft(scope: ConfigForm) {
     },
     edit(key: string, value: unknown) {
       this.beginRender();
+      if (snapshot.writable !== true || saving) return;
       baselineRevision ??= snapshot.revision;
       staged.set(key, value);
       fieldCache.delete(key);

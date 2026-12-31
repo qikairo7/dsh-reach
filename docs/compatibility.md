@@ -37,7 +37,7 @@
 
 ### 会话就绪检查
 
-`dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
+`dismissDialogs` 通过 `agentPreset()` 读取环境变量 `DSH_E2E_PRESET`，未设置时 `0.4.1-alpha.1` 使用 `ptc`，其余版本使用 `standard`。显式值只接受 `standard` 和 `ptc`，其他值立即抛出带实际取值的 `Unexpected agent preset` 错误。
 
 `dismissDialogs` 每轮先检查并关闭可见的引导弹窗，再检查当前预设的就绪控件。标准模式检查 `readinessControl` 的首个匹配项，PTC 模式检查 `composerInput` 匹配的中英文会话输入框。
 

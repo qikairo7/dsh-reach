@@ -22,7 +22,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@deepseek-ai/dsh-tools`](https://www.npmjs.com/package/@deepseek-ai/dsh-tools) `0.4.0-rc.1`（MIT）。提供工具注册与调用上下文，支持按研究轮次复用证据。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1`。
 - [`@deepseek-ai/dsh-web`](https://www.npmjs.com/package/@deepseek-ai/dsh-web) `0.4.0-rc.1`（MIT）。定义搜索和抓取接口、结果结构与错误类型。宿主范围为 `<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1`。
 
-[设置页](../src/client/index.ts)还通过 DSH Web 的模块加载器使用 `react` 和 `@deepseek-ai/dsh-client-ui-primitives`。这两个模块由页面提供，升级宿主后应检查设置页能否打开和保存。
+[设置页](../src/client/index.ts)通过 DSH Web 的模块加载器使用宿主提供的 `react`。控件基于内联打包的 `@ui-sdk/core` 行为原语和 `--dsw-alias-*` 主题令牌实现。升级宿主后应检查设置页能否打开、交互和保存，以及工具调用注记能否显示。
 
 ## 开发工具
 
@@ -36,7 +36,9 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@e2e-dev/web`](https://www.npmjs.com/package/@e2e-dev/web) `0.17.2`（Apache-2.0）。在隔离的宿主网页中执行交互测试。
 - [`@jridgewell/trace-mapping`](https://www.npmjs.com/package/@jridgewell/trace-mapping) `0.3.31`（MIT）。通过源码映射把覆盖率记录定位到 TypeScript 源文件。
 - [`@types/node`](https://www.npmjs.com/package/@types/node) `26.6.12`（MIT）。为 Node.js 内置接口提供类型声明。
+- [`@types/react`](https://www.npmjs.com/package/@types/react) `19.2.14`（MIT）。为设置页的 React 组件调用提供类型声明，运行时不加载。
 - [`@types/semver`](https://www.npmjs.com/package/@types/semver) `7.8.0`（MIT）。为版本比较和范围判断提供类型声明。
+- [`@ui-sdk/core`](https://www.npmjs.com/package/@ui-sdk/core) `0.1.0-beta.26`（Apache-2.0）。提供开关、复选框、分段选择与输入的行为原语，随设置页打包。
 - [`ai`](https://www.npmjs.com/package/ai) `7.1.22`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
 - [`e2e`](https://www.npmjs.com/package/e2e) `0.26.1`（Apache-2.0）。运行行为测试并汇总结果。
@@ -46,6 +48,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`marked-gfm-heading-id`](https://www.npmjs.com/package/marked-gfm-heading-id) `4.1.5`（MIT）。生成与 GitHub 风格一致的标题锚点，检查页内链接。
 - [`oxlint`](https://www.npmjs.com/package/oxlint) `1.100.0`（MIT）。检查代码规范与潜在错误。
 - [`prettier`](https://www.npmjs.com/package/prettier) `3.10.3`（MIT）。统一代码和文档格式，并格式化生成内容。
+- [`react`](https://www.npmjs.com/package/react) `19.3.1`（MIT）。开发时提供宿主 React 的类型与模块解析；发布包把 `react` 外部化，由宿主模块表提供。
 - [`rolldown`](https://www.npmjs.com/package/rolldown) `1.6.0`（MIT）。解析源码语法树，检查仓库工程约束。
 - [`semver`](https://www.npmjs.com/package/semver) `7.8.6`（ISC）。比较版本、判断兼容范围并计算发布版本。
 - [`tla`](https://www.npmjs.com/package/tla) `0.0.35`（MIT）。为状态与安全约束运行形式化模型检查。

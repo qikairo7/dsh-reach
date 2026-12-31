@@ -80,7 +80,7 @@ function toggleControls(input: { isPtc: boolean; show: boolean; pattern: string 
 
 dshTest.describe('会话就绪检查', () => {
   dshTest('隐藏预设控件会中止等待，重新显示后可以继续', { tags: ['good'] }, async ({ app, browser, dsh, screen }) => {
-    const preset = agentPreset();
+    const preset = agentPreset(dsh.dshVersion);
     const isPtc = preset === 'ptc';
     await openDsh(app, screen, dsh);
     const composer = composerInput(screen);
@@ -96,7 +96,7 @@ dshTest.describe('会话就绪检查', () => {
       await expect(screen.getByRole('button', { name: /^(插件|Plugins)$/u }).first()).toBeVisible();
       if (isPtc) await expect(composer.first()).toBeHidden();
       else await expect(composer.first()).toBeVisible();
-      const result = await dismissDialogs(screen, 2).catch((error: unknown) => {
+      const result = await dismissDialogs(screen, 2, dsh.dshVersion).catch((error: unknown) => {
         if (!(error instanceof ReadinessTimeout)) throw error;
         expect(error.name).toBe('ReadinessTimeout');
         return { preset: error.preset, checks: error.checks, dialogs: error.dialogs, consecutive: error.consecutive };
@@ -114,6 +114,6 @@ dshTest.describe('会话就绪检查', () => {
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, 'Readiness check and restoration failed');
     await expect(target).toBeVisible();
-    await dismissDialogs(screen);
+    await dismissDialogs(screen, undefined, dsh.dshVersion);
   });
 });

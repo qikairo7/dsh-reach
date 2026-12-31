@@ -102,7 +102,7 @@ export function sourceBoundaryProblems(file: string, source: string): string[] {
             problems.push(file + ' 运行时代码不得依赖测试或门禁脚本：' + spec);
           if (
             (!client(file) && client(target)) ||
-            (client(file) && !client(target) && !['src/settings.ts', 'src/errors.ts'].includes(target)) ||
+            (client(file) && !client(target) && !['src/settings.ts', 'src/errors.ts', 'src/callAnnotationTypes.ts'].includes(target)) ||
             (target === 'src/index.ts' && file !== target) ||
             (target === 'src/entryConfig.ts' && file !== 'src/index.ts') ||
             (provider(target) && !provider(file) && file !== 'src/index.ts')
