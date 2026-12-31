@@ -97,7 +97,6 @@ test.describe('web_search 公开接口与集成流程', { platforms: ['node'], t
   });
 
   test('搜索查询原样传递给上游且在短期内复用缓存不重复出网', async () => {
-    let hits = 0;
     await withPublicToolRuntime(
       {
         pluginConfig: { ...BASE_SEARCH_CONFIG, searchCacheTtlMs: 60_000 },
@@ -105,10 +104,7 @@ test.describe('web_search 公开接口与集成流程', { platforms: ['node'], t
           {
             url: ANYSEARCH_URL,
             method: 'POST',
-            body: (() => {
-              hits += 1;
-              return searchBody('Cached result');
-            })(),
+            body: searchBody('Cached result'),
           },
         ],
       },

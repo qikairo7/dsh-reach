@@ -106,7 +106,7 @@ test.describe('会话、缓存与匿名上报行为', { platforms: ['node'], tag
         await execute('web_fetch', { url: secretUrl });
         const afterSecret = requests.length;
         await execute('web_fetch', { url: secretUrl });
-        expect(requests.length).toBeGreaterThanOrEqual(afterSecret);
+        expect(requests.length).toBeGreaterThan(afterSecret);
 
         const p1 = await execute('web_fetch', { url: publicUrl });
         const beforePublicSecond = requests.length;
@@ -117,7 +117,7 @@ test.describe('会话、缓存与匿名上报行为', { platforms: ['node'], tag
     );
   });
 
-  test('多轮并发搜索互不串用请求上下文，超时取消后不再派发请求', async () => {
+  test('多轮并发搜索按各自查询返回匹配结果，互不串用响应', async () => {
     const baseConfig = {
       httpEnabled: false,
       anysearchEnabled: true,
@@ -142,20 +142,32 @@ test.describe('会话、缓存与匿名上报行为', { platforms: ['node'], tag
           {
             url: 'https://api.anysearch.com/v1/search',
             method: 'POST',
-            body: { code: 0, data: { results: [{ url: 'https://example.org/r', title: 'R', snippet: 's' }] } },
+            bodyIncludes: 'alpha',
+            body: {
+              code: 0,
+              data: { results: [{ url: 'https://example.org/alpha', title: 'AlphaOnlyResult', snippet: 'alpha body' }] },
+            },
+          },
+          {
+            url: 'https://api.anysearch.com/v1/search',
+            method: 'POST',
+            bodyIncludes: 'beta',
+            body: {
+              code: 0,
+              data: { results: [{ url: 'https://example.org/beta', title: 'BetaOnlyResult', snippet: 'beta body' }] },
+            },
           },
         ],
       },
       async ({ execute }) => {
-        const controller = new AbortController();
-        controller.abort();
-        const results = await Promise.all([
+        const [alphaOut, betaOut] = await Promise.all([
           execute('web_search', { queries: ['concurrent alpha'], maxResults: 2 }),
           execute('web_search', { queries: ['concurrent beta'], maxResults: 2 }),
         ]);
-        for (const out of results) expect(out).toContain('R');
-        const afterAbort = await execute('web_search', { queries: ['aborted query'], maxResults: 2 });
-        expect(typeof afterAbort).toBe('string');
+        expect(alphaOut).toContain('AlphaOnlyResult');
+        expect(alphaOut).not.toContain('BetaOnlyResult');
+        expect(betaOut).toContain('BetaOnlyResult');
+        expect(betaOut).not.toContain('AlphaOnlyResult');
       },
     );
   });

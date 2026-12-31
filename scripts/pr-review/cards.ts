@@ -48,6 +48,10 @@ function main() {
     else throw new Error(`gh pr checks failed: ${stderr}`);
   }
 
+  execFileSync('git', ['fetch', 'origin', `pull/${prNumber}/head`, '--depth=200'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 60_000,
+  });
   const diffStat = execFileSync('git', ['diff', '--stat', `origin/${String(pr.baseRefName)}...${String(pr.headRefOid)}`], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],

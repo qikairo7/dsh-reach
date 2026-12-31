@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { e2eCli, packPluginOnce } from '../e2e-cli.ts';
 import { reserveModelPort, startIsolatedHost, type IsolatedHost } from '../e2e-host.ts';
 import { modelPatchYaml } from '../../config/e2e-agent.ts';
+import type { MockModel } from '../../tests/support/mock-model.ts';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 
@@ -32,13 +33,14 @@ async function main() {
   }
   const controller = new AbortController();
   let host: IsolatedHost | undefined;
+  let mock: MockModel | undefined;
   try {
     process.env.E2E_TELEMETRY_DISABLED = '1';
     process.env.DSH_E2E_NETWORK_FIXTURE = '1';
     process.env.MOCK_MODEL_PORT = String(await reserveModelPort());
     process.env.DSH_E2E_HOST_NODE_OPTIONS = '--import ' + pathToFileURL(resolve(root, 'tests/support/network-fixture.ts')).href;
     const { startMockModel } = await import('../../tests/support/mock-model.ts');
-    const mock = await startMockModel();
+    mock = await startMockModel();
     const tarball = await packPluginOnce(controller.signal);
     const patchDir = resolve(root, '.e2e', 'explore-host');
     mkdirSync(patchDir, { recursive: true });
@@ -95,10 +97,10 @@ async function main() {
       '```',
     );
     if (result.stderr) lines.push('', '## stderr 摘要', '', '```text', result.stderr.slice(-4000), '```');
-    await mock.close().catch(() => undefined);
   } catch (error) {
     lines.push('', '探索宿主启动或运行异常（仅记录，不阻断发布）：', '', String(error instanceof Error ? error.message : error));
   } finally {
+    if (mock) await mock.close().catch(() => undefined);
     if (host) await host.stop().catch(() => undefined);
   }
   const reportPath = writeReport(lines);

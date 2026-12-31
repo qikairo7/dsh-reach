@@ -48,7 +48,9 @@ function findFullRun(repo: string, sha: string): WorkflowRun | undefined {
     const jobs = api(`repos/${repo}/actions/runs/${candidate.id}/attempts/${candidate.run_attempt}/jobs?per_page=100`) as {
       jobs?: WorkflowJob[];
     };
-    const mergeJob = (jobs.jobs ?? []).find((job) => job.name === 'agent-e2e');
+    const mergeJob = (jobs.jobs ?? []).find(
+      (job) => job.name === 'full-e2e' || (job.name === 'agent-e2e' && job.steps.some((step) => step.name === 'Full E2E verified')),
+    );
     if (
       mergeJob?.conclusion === 'success' &&
       mergeJob.steps.some((step) => step.name === 'Full E2E verified' && step.conclusion === 'success')

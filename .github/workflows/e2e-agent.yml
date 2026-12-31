@@ -111,5 +111,5 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$R_INT" = "success" ] || [ "$R_FULL" = "success" ]; then exit 0; fi
+          echo "Both integration shards and optional full E2E did not pass."
           exit 1
-          echo "Integration behavior shards passed."

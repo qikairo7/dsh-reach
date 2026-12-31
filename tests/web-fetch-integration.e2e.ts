@@ -68,13 +68,15 @@ test.describe('web_fetch 公开接口与集成流程', { platforms: ['node'], ta
           {
             url: 'https://example.org/login-wall',
             method: 'GET',
-            body: '<html><body><h1>Please sign in</h1><form><input type="password" name="password"></form></body></html>',
+            body: '<html><head><title>Login required</title></head><body><h1>Please sign in to continue</h1><form><input type="password" name="password"></form></body></html>',
           },
         ],
       },
       async ({ execute }) => {
         const missingOut = await execute('web_fetch', { url: missing });
         assert.ok(missingOut.startsWith('Error:') || missingOut.includes('404'), missingOut);
+        const loginOut = await execute('web_fetch', { url: 'https://example.org/login-wall' });
+        assert.ok(loginOut.startsWith('Error:'), loginOut);
       },
     );
   });

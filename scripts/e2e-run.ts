@@ -92,7 +92,9 @@ try {
   cancellation.signal.throwIfAborted();
   if (logicOnly || hasShard) {
     const env = logicOnly ? { ...process.env, DSH_E2E_NETWORK_LOG: logicNetworkLogPath } : process.env;
-    exitCode = await runChild(process.execPath, [e2eCli, 'run', '--workers', '2', ...userArgs], env, undefined, {
+    const hasWorkers = userArgs.some((arg) => arg === '--workers' || arg.startsWith('--workers='));
+    const workerArgs = hasWorkers ? [] : ['--workers', '2'];
+    exitCode = await runChild(process.execPath, [e2eCli, 'run', ...workerArgs, ...userArgs], env, undefined, {
       signal: cancellation.signal,
     });
   } else if (hasDesktop) {
@@ -127,6 +129,7 @@ try {
         {
           ...process.env,
           DSH_E2E_ORIGIN: host.origin,
+          DSH_E2E_DESKTOP_URL: host.origin,
           DSH_E2E_SESSION_FILE: host.publicSessionPath,
           DSH_E2E_NETWORK_LOG: defaultDesktopNetworkLogPath,
           MOCK_MODEL_PORT: String(modelPort),
