@@ -403,7 +403,7 @@
           "content_hash": "c3e3a6212e15285d135480ab18edae286d038a5722b214e99b7770105418ea64"
         },
         "tests/ocr-action.e2e.ts": {
-          "content_hash": "8a4c5abf4bed6d6726eb8efbfa4ec39230bf733e9920a09fae0cb025acd1b25d"
+          "content_hash": "00b7211de3170c128f7d7b5feed0a04787928d6eea780d7579907e30c746d502"
         },
         "tests/review-behavior-cli.e2e.ts": {
           "content_hash": "4379d088d5fb6308b0c050fd560924df4472bf1f1391e893cc93bd11f5c10beb"
