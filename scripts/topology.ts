@@ -215,7 +215,7 @@ export function topology() {
   if (!/await assertPublicHttpUrl\([^;]+env:\s*\{\s*\},?\s*\}\)/u.test(read('src/cloudPolicy.ts')))
     violations.push('cloud-private-isolation');
   const fixedEndpoints = [];
-  for (const file of ['src/quota.ts', 'src/providers/exa.ts']) {
+  for (const file of ['src/quota.ts', 'src/providers/exa.ts', 'src/providers/x.ts']) {
     const literals = read(file).matchAll(/(?:requestJSON(?:<[^>]+>)?\(\s*|const \w+_URL\s*=\s*)['"](https?:\/\/[^'"]+)/gu);
     for (const [, url] of literals) fixedEndpoints.push({ origin: new URL(url).origin, evidence: file });
   }

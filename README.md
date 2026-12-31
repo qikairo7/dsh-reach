@@ -18,6 +18,7 @@ DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索�
 
 - 保留 `web_search` 和 `web_fetch` 两个工具，不用给模型增加新工具，也不用重写提示词。
 - 在一个插件中协调 AnySearch、Keenable、Exa、Tavily、Firecrawl、TinyFish、Crawl4AI、知乎和本机直连 HTTP。
+- X（Twitter）作为独立来源接入 `web_search` 和 `web_fetch`：默认关闭。可在设置页的「X (Twitter)」服务卡片中分别开启 X 登录态（用于 `site:x.com` 搜索和读取帖子、长文）或 FxEmbed（免登录读取公开帖子和长文）。X Cookie 只发往 `x.com` 且不写入公共缓存；FxEmbed 只接收公开帖子 ID，不接收 Cookie。同时开启时先尝试 X 登录态，遇到可恢复故障时可退 FxEmbed，再按抓取策略回退其他公开提取来源；Cookie 未配置时不外发搜索词或登录态链接。详见[站点路由与数据去向](./docs/native-web.md)。
 - 搜索遇到限流、超时或空结果时尝试后备来源，正文提取失败时按策略换源。
 - 同一服务最多配置 8 个 Key 槽位，支持凭据轮换与冷却。
 - 去重搜索结果、提取正文并附上来源链接，优先补搜当前版本的官方文档。
@@ -96,8 +97,6 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 设置页的验证按钮会发送真实请求，配置了 Key 时可能消耗额度。启用且配置了 Key 的来源会调用官方账户端点，是否扣费由服务商套餐决定。不需要计费时，关闭对应服务或移除 Key。
 
 ## 更多文档
-
-在自动路由中，可选用 FxEmbed 读取 X 公开帖子和长文，或配置 X 登录态进行搜索和阅读。两项默认关闭。本机直连支持 GitHub 文件行号链接。详见[站点路由与数据去向](./docs/native-web.md)。
 
 - [安装、升级与排障](https://github.com/qikairo7/dsh-reach/wiki/Usage)：更新、卸载、发布冷却和常用配置组合。
 - [配置字段](./docs/configuration.md)：键名、默认值和取值范围。

@@ -32,6 +32,8 @@ export interface RouterSettings extends QualitySettings, CacheSettings, RunnerSe
   cleanFetchOrder: readonly string[];
   cleanExtractProviders: readonly string[];
   http: { enabled?: boolean };
+  xSessionEnabled?: boolean;
+  fxEmbedEnabled?: boolean;
 }
 
 export interface SearchRegistryEntry {

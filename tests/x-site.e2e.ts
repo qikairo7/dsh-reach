@@ -62,7 +62,7 @@ test.describe('原生工具读取 X', { platforms: ['node'], tags: ['smoke', 'x-
       async ({ execute, runtime }) => {
         const post = await execute('web_fetch', { url });
         for (const part of ['Post body', 'photo.jpg', 'movie.mp4', '/status/5566']) assert.ok(post.includes(part), post);
-        for (const target of [url, 'https://x.com/i/article/123456']) {
+        for (const target of ['https://x.com/example/article/123456', 'https://x.com/i/article/123456']) {
           const failed = await execute('web_fetch', { url: target });
           assert.doesNotMatch(failed, /Post body|Only a title|t\.co\/short|Fetched https/u);
         }

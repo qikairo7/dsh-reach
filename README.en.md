@@ -18,6 +18,7 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 
 - Keeps the `web_search` and `web_fetch` tools. You do not add new model tools or rewrite prompts.
 - Coordinates AnySearch, Keenable, Exa, Tavily, Firecrawl, TinyFish, Crawl4AI, Zhihu, and direct HTTP requests from one plugin.
+- X (Twitter) works as a dedicated provider inside `web_search` and `web_fetch` and is off by default. On its **X (Twitter)** service card you can separately enable an X session (for `site:x.com` search and post/Article reading) or FxEmbed (public post and Article reading without sign-in). X cookies go only to `x.com` and session results bypass the public cache. FxEmbed receives public post IDs only, never your cookie. With both enabled, session runs first and can fall back to FxEmbed, then to your configured public fetch providers. When no cookie is configured, queries and links are never sent out. See [site routing and data handling (Chinese)](./docs/native-web.md).
 - Tries backup search providers after rate limits, timeouts, or empty results, and switches extraction providers according to your fetch policy.
 - Supports up to 8 credential slots per provider, with key rotation and cooldowns.
 - Deduplicates search results, extracts readable content, and includes source links.
@@ -98,8 +99,6 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 The settings-page test buttons send real requests and may consume account quota when a key is configured. Enabled providers with keys call official account endpoints, and charges depend on the provider's plan. Turn off the provider or remove its key if you do not want usage-based charges.
 
 ## Documentation
-
-In auto mode, enable FxEmbed to read public X posts and Articles, or configure an X session for search and reading. Both options are off by default. Direct HTTP also supports GitHub file line ranges. See [site routing and data handling (Chinese)](./docs/native-web.md).
 
 - [Install, upgrade, and troubleshooting](https://github.com/qikairo7/dsh-reach/wiki/Usage): updates, removal, release cooldowns, and common configuration combinations.
 - [Configuration fields](./docs/configuration.en.md): profile keys, defaults, and allowed values.

@@ -24,7 +24,7 @@ type ServiceRendererInput = {
   backendView: (backend: BackendRow) => BackendView;
 };
 
-const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'http'];
+const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'x', 'http'];
 
 export function createServiceRenderers({
   h,
@@ -117,7 +117,7 @@ export function createServiceRenderers({
       ),
       h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
       h(UI.Switch, {
-        checked: view.enabled,
+        checked: draft.field(backend.toggleKey).value === true,
         showLabel: false,
         label: t('enableBackend', { name: t(backend.labelKey) }),
         disabled,

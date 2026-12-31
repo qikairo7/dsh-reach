@@ -29,7 +29,7 @@ export const ACTIVE_CLOUD_FETCH_PROVIDER_IDS = Object.freeze([
 export const ACTIVE_FETCH_PROVIDER_IDS = Object.freeze(['http', ...ACTIVE_CLOUD_FETCH_PROVIDER_IDS]);
 const SEARCH_PROVIDER_SET = new Set<string>(ACTIVE_SEARCH_PROVIDER_IDS);
 const CLOUD_FETCH_PROVIDER_SET = new Set<string>(ACTIVE_CLOUD_FETCH_PROVIDER_IDS);
-const FETCH_PROVIDER_SET = new Set<string>(ACTIVE_FETCH_PROVIDER_IDS);
+const FETCH_PROVIDER_SET = new Set<string>([...ACTIVE_FETCH_PROVIDER_IDS, 'x']);
 const CONSTRAINT_CAPABLE = new Set(['keenable', 'zhihu', 'zhihu-site', 'tavily', 'exa', 'firecrawl', 'tinyfish']);
 export type AccessGateKind = 'challenge' | 'login' | 'restricted';
 const ACCESS_GATE_SCAN_CHARS = 30_000;
@@ -79,10 +79,12 @@ const RAW_GATES: readonly { readonly kind: AccessGateKind; readonly pattern: Reg
   { kind: 'login', pattern: RAW_LOGIN_GATE, signal: LOGIN_SIGNAL },
   { kind: 'restricted', pattern: RAW_RESTRICTED_GATE, signal: RESTRICTED_SIGNAL },
 ];
-interface SearchRouteSettings {
+export interface SearchRouteSettings {
   readonly qualityExcludedProviders?: readonly string[];
   readonly fastPrimaryProvider?: string;
   readonly zhihu?: { readonly searchMode?: string };
+  readonly xSessionEnabled?: boolean;
+  readonly fxEmbedEnabled?: boolean;
 }
 interface SearchRouteInput {
   readonly query: string;
@@ -426,5 +428,5 @@ export function activeCloudFetchOrder(
 export function activeFetchOrder(order: readonly string[], _settings: { readonly qualityExcludedProviders?: readonly string[] }): string[] {
   const direct = order.includes('http') ? ['http'] : [];
   const cloud = activeCloudFetchOrder(order, _settings);
-  return [...new Set([...direct, ...cloud])].filter((name) => FETCH_PROVIDER_SET.has(name));
+  return [...new Set([...direct, ...cloud, ...(order.includes('x') ? ['x'] : [])])].filter((name) => FETCH_PROVIDER_SET.has(name));
 }
