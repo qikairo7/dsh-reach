@@ -2,6 +2,8 @@
 
 什么时候读本文：修改 `src/client/` 下的设置页、状态模型、组件、样式或文案前阅读本文。
 
+设计令牌、布局层级与批注规范见 [docs/ui-design.md](../../docs/ui-design.md)。
+
 ## 硬边界
 
 - 纯视图渲染文件只接 props 渲染与透传事件，不直接 `fetch` 或实现服务可用性规则；交互草稿归 `draft.ts` 和 `page-state.ts`。

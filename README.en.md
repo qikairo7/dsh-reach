@@ -65,6 +65,8 @@ Search should return source links, and fetch should return page content. Seeing 
 
 To change provider order, search mode, caching, or network behavior, open the DSH-Reach settings page. Look up keys, defaults, and allowed values in [Configuration fields](./docs/configuration.en.md).
 
+Each `web_search` and `web_fetch` call shows which retrieval or extraction service produced the result on its tool row. Select it to inspect fallbacks, cache hits, or rate limits. See the [UI and interaction guidelines](./docs/ui-design.md) (Chinese) for layout and component conventions.
+
 ## Install
 
 Check your DSH and Node.js versions before installing. Your current profile must include the host web tools. The standard bundle includes `@deepseek-ai/dsh-tool-web`, and custom profiles must provide it.

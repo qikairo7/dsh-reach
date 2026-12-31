@@ -6,6 +6,7 @@ interface CacheEntry<T> {
   at: number;
   expiresAt: number;
   value: T;
+  providers?: string[];
 }
 
 export class CacheWaitInterrupted extends Error {
@@ -90,10 +91,12 @@ export class ResultCache<T = unknown> {
   declare store: TtlLruCache<T>;
   declare inflight: Map<string, CacheInflight<T>>;
   annotations: CallAnnotationTracker | undefined;
+  origins: Map<string, string[]>;
 
   constructor(capability: CacheCapability, clock: Clock, annotations: CallAnnotationTracker | undefined = sharedCallAnnotations.current) {
     this.fields = CAPABILITY_CACHE_FIELDS[capability];
     this.annotations = annotations;
+    this.origins = new Map();
     if (this.fields === undefined) throw new TypeError(`unknown cache capability: ${capability}`);
     this.store = new TtlLruCache(clock);
     this.inflight = new Map();
@@ -107,7 +110,16 @@ export class ResultCache<T = unknown> {
 
   write(key: string, value: T, settings: CacheSettings, expiresAt = Infinity): void {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return;
+    const used = this.annotations?.lastUsed() ?? [];
+    this.rememberOrigin(key, used, settings[this.fields.maxEntries]);
     this.store.set(key, value, settings[this.fields.maxEntries], expiresAt);
+  }
+
+  private rememberOrigin(key: string, used: string[], maxEntries: number): void {
+    this.origins.delete(key);
+    if (used.length > 0) this.origins.set(key, used);
+    const limit = Math.max(1, Math.min(512, maxEntries));
+    while (this.origins.size > limit) this.origins.delete(this.origins.keys().next().value as string);
   }
 
   async run(
@@ -120,7 +132,7 @@ export class ResultCache<T = unknown> {
     if (!cacheAllowed(this.fields === CAPABILITY_CACHE_FIELDS.search ? 'search' : 'fetch', settings)) return load();
     const cached = this.read(key, settings);
     if (cached !== undefined) {
-      this.annotations?.noteCache();
+      this.annotations?.noteCache(this.origins.get(key));
       const turn = currentTurn();
       if (turn) turn.stats.cacheHits++;
       return cached;
@@ -137,6 +149,8 @@ export class ResultCache<T = unknown> {
     return (async () => {
       try {
         const value = await load();
+        const used = this.annotations?.lastUsed() ?? [];
+        this.rememberOrigin(key, used, 512);
         entry.resolve(value);
         return value;
       } catch (error) {

@@ -128,6 +128,7 @@ export function createSettingsPage({ React, h, UI }: SettingsPageDeps) {
           save: t('save'),
           saving: t('saving'),
           discard: t('discard'),
+          unsavedChanges: t('unsavedChanges'),
         },
         state: { ...shell, failed: draft.failureKind === null ? null : saveFailureText(), saving },
         onSave: () => {

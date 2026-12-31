@@ -34,202 +34,91 @@ export type CardRow = { id: string; titleKey: string };
 
 export type CapabilityCredential = { key: string; referenceField: string; keyless: boolean };
 
-interface SettingsPresentationRow {
-  readonly key: string;
-  readonly card: string;
-  readonly group: string | null;
-  readonly level: string;
-  readonly control: string;
-  readonly fold?: string;
-}
-
-const LEVEL_ADVANCED = 'advanced';
-const LEVEL_COMMON = 'common';
-const CONTROL_SWITCH = 'switch';
-const CARD_BACKENDS = 'backends';
+type RuleTuple = readonly [key: string, card: string, group: string | null, advanced: 0 | 1, control: string, fold?: string];
 
 const specByKey = new Map(SETTINGS_SPEC.map((spec) => [spec.key, spec]));
 const settingsRowByKey = new Map<string, SettingsRow>();
 
-const NETWORK_MODE_PRESENTATION: readonly SettingsPresentationRow[] = SETTINGS_SPEC.filter(
-  (spec) => spec.kind === 'enum' && spec.path.endsWith('.networkMode'),
-).map((spec) => ({
-  key: spec.key,
-  card: CARD_BACKENDS,
-  group: `backend:${spec.path.split('.')[0]}`,
-  level: LEVEL_ADVANCED,
-  control: 'menu',
-}));
-
-const UI_PRESENTATION: readonly SettingsPresentationRow[] = [
-  { key: 'searchMode', card: 'search', group: null, level: LEVEL_COMMON, control: 'menu' },
-  { key: 'fetchMode', card: 'fetch', group: null, level: LEVEL_COMMON, control: 'menu' },
-  { key: 'qualityMaxEngines', card: 'search', group: 'quality', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'qualityExcludedProviders', card: 'search', group: 'quality', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'fastPrimaryProvider', card: 'search', group: 'quality', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'fastMaxFallbacks', card: 'search', group: 'quality', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'cleanExtractProviders', card: 'fetch', group: 'enrich', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'intentRouting', card: 'search', group: null, level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'xSessionEnabled', card: CARD_BACKENDS, group: 'backend:x', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'fxEmbedEnabled', card: CARD_BACKENDS, group: 'backend:x', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'xProxyUrl', card: CARD_BACKENDS, group: 'backend:x', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'languageRouting', card: 'fetch', group: null, level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'fetchViaHostProxy', card: 'fetch', group: 'transport', level: LEVEL_ADVANCED, control: CONTROL_SWITCH },
-  { key: 'sentryEnabled', card: 'fetch', group: 'transport', level: LEVEL_ADVANCED, control: CONTROL_SWITCH },
-  { key: 'officialDocsEnabled', card: 'search', group: null, level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'newsFreshnessEnabled', card: 'search', group: null, level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'chineseSearchOrder', card: 'routing', group: 'orders', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'defaultSearchOrder', card: 'routing', group: 'orders', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'fetchOrder', card: 'routing', group: 'orders', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'cleanFetchOrder', card: 'routing', group: 'orders', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'anysearchEnabled', card: CARD_BACKENDS, group: 'backend:anysearch', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'anysearchApiKeyEnv', card: CARD_BACKENDS, group: 'backend:anysearch', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'anysearchBaseURL', card: CARD_BACKENDS, group: 'backend:anysearch', level: LEVEL_ADVANCED, control: 'text' },
-  {
-    key: 'anysearchSearchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:anysearch',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  {
-    key: 'anysearchFetchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:anysearch',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'fetch',
-  },
-  { key: 'anysearchTag', card: CARD_BACKENDS, group: 'backend:anysearch', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'anysearchZone', card: CARD_BACKENDS, group: 'backend:anysearch', level: LEVEL_COMMON, control: 'menu' },
-  {
-    key: 'anysearchCleanContent',
-    card: CARD_BACKENDS,
-    group: 'backend:anysearch',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'fetch',
-  },
-  { key: 'keenableEnabled', card: CARD_BACKENDS, group: 'backend:keenable', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'keenableApiKeyEnv', card: CARD_BACKENDS, group: 'backend:keenable', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'keenableBaseURL', card: CARD_BACKENDS, group: 'backend:keenable', level: LEVEL_ADVANCED, control: 'text' },
-  {
-    key: 'keenableSearchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:keenable',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  {
-    key: 'keenableFetchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:keenable',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'fetch',
-  },
-  { key: 'exaEnabled', card: CARD_BACKENDS, group: 'backend:exa', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'exaApiKeyEnv', card: CARD_BACKENDS, group: 'backend:exa', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'exaBaseURL', card: CARD_BACKENDS, group: 'backend:exa', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'exaSearchEnabled', card: CARD_BACKENDS, group: 'backend:exa', level: LEVEL_COMMON, control: CONTROL_SWITCH, fold: 'search' },
-  { key: 'exaFetchEnabled', card: CARD_BACKENDS, group: 'backend:exa', level: LEVEL_COMMON, control: CONTROL_SWITCH, fold: 'fetch' },
-  { key: 'tavilyEnabled', card: CARD_BACKENDS, group: 'backend:tavily', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'tavilyApiKeyEnv', card: CARD_BACKENDS, group: 'backend:tavily', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'tavilyBaseURL', card: CARD_BACKENDS, group: 'backend:tavily', level: LEVEL_ADVANCED, control: 'text' },
-  {
-    key: 'tavilySearchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:tavily',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  { key: 'tavilyFetchEnabled', card: CARD_BACKENDS, group: 'backend:tavily', level: LEVEL_COMMON, control: CONTROL_SWITCH, fold: 'fetch' },
-  {
-    key: 'tavilyIncludeAnswer',
-    card: CARD_BACKENDS,
-    group: 'backend:tavily',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  { key: 'firecrawlEnabled', card: CARD_BACKENDS, group: 'backend:firecrawl', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'firecrawlApiKeyEnv', card: CARD_BACKENDS, group: 'backend:firecrawl', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'firecrawlBaseURL', card: CARD_BACKENDS, group: 'backend:firecrawl', level: LEVEL_ADVANCED, control: 'text' },
-  {
-    key: 'firecrawlSearchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:firecrawl',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  {
-    key: 'firecrawlFetchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:firecrawl',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'fetch',
-  },
-  { key: 'tinyfishEnabled', card: CARD_BACKENDS, group: 'backend:tinyfish', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'tinyfishApiKeyEnv', card: CARD_BACKENDS, group: 'backend:tinyfish', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'tinyfishBaseURL', card: CARD_BACKENDS, group: 'backend:tinyfish', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'tinyfishFetchBaseURL', card: CARD_BACKENDS, group: 'backend:tinyfish', level: LEVEL_ADVANCED, control: 'text' },
-  {
-    key: 'tinyfishSearchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:tinyfish',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  {
-    key: 'tinyfishFetchEnabled',
-    card: CARD_BACKENDS,
-    group: 'backend:tinyfish',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'fetch',
-  },
-  { key: 'crawl4aiEnabled', card: 'backends', group: 'backend:crawl4ai', level: 'common', control: 'switch' },
-  { key: 'crawl4aiApiKeyEnv', card: 'backends', group: 'backend:crawl4ai', level: 'advanced', control: 'text' },
-  { key: 'crawl4aiBaseURL', card: 'backends', group: 'backend:crawl4ai', level: 'advanced', control: 'text' },
-  { key: 'crawl4aiSearchEnabled', card: 'backends', group: 'backend:crawl4ai', level: 'common', control: 'switch', fold: 'search' },
-  { key: 'crawl4aiFetchEnabled', card: 'backends', group: 'backend:crawl4ai', level: 'common', control: 'switch', fold: 'fetch' },
-  { key: 'zhihuEnabled', card: CARD_BACKENDS, group: 'backend:zhihu', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'zhihuApiKeyEnv', card: CARD_BACKENDS, group: 'backend:zhihu', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'zhihuBaseURL', card: CARD_BACKENDS, group: 'backend:zhihu', level: LEVEL_ADVANCED, control: 'text' },
-  { key: 'zhihuSearchEnabled', card: CARD_BACKENDS, group: 'backend:zhihu', level: LEVEL_COMMON, control: CONTROL_SWITCH, fold: 'search' },
-  { key: 'zhihuSearchMode', card: CARD_BACKENDS, group: 'backend:zhihu', level: LEVEL_COMMON, control: 'menu' },
-  {
-    key: 'zhihuIncludeMetadata',
-    card: CARD_BACKENDS,
-    group: 'backend:zhihu',
-    level: LEVEL_COMMON,
-    control: CONTROL_SWITCH,
-    fold: 'search',
-  },
-  { key: 'httpEnabled', card: CARD_BACKENDS, group: 'backend:http', level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'enrichEnabled', card: 'fetch', group: null, level: LEVEL_COMMON, control: CONTROL_SWITCH },
-  { key: 'enrichTopN', card: 'fetch', group: 'enrich', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'enrichSummaryMinChars', card: 'fetch', group: 'enrich', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'enrichSummaryMaxChars', card: 'fetch', group: 'enrich', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'requestTimeoutMs', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'maxFetchChars', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'maxSnippetChars', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'minDirectHtmlChars', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'searchCacheTtlMs', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'searchCacheMaxEntries', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'fetchCacheTtlMs', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'fetchCacheMaxEntries', card: 'routing', group: 'limits', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'fallbackFailureClasses', card: 'routing', group: 'fallback', level: LEVEL_ADVANCED, control: 'checkgroup' },
-  { key: 'breakerFailureThreshold', card: 'routing', group: 'fallback', level: LEVEL_ADVANCED, control: 'number' },
-  { key: 'breakerCooldownMs', card: 'routing', group: 'fallback', level: LEVEL_ADVANCED, control: 'number' },
-  ...NETWORK_MODE_PRESENTATION,
+const GENERAL_RULES: readonly RuleTuple[] = [
+  ['searchMode', 'search', null, 0, 'menu'],
+  ['fetchMode', 'fetch', null, 0, 'menu'],
+  ['qualityMaxEngines', 'search', 'quality', 1, 'number'],
+  ['qualityExcludedProviders', 'search', 'quality', 1, 'text'],
+  ['fastPrimaryProvider', 'search', 'quality', 1, 'text'],
+  ['fastMaxFallbacks', 'search', 'quality', 1, 'number'],
+  ['cleanExtractProviders', 'fetch', 'enrich', 1, 'text'],
+  ['intentRouting', 'search', null, 0, 'switch'],
+  ['xSessionEnabled', 'backends', 'backend:x', 0, 'switch'],
+  ['fxEmbedEnabled', 'backends', 'backend:x', 0, 'switch'],
+  ['xProxyUrl', 'backends', 'backend:x', 1, 'text'],
+  ['languageRouting', 'fetch', null, 0, 'switch'],
+  ['fetchViaHostProxy', 'fetch', 'transport', 1, 'switch'],
+  ['sentryEnabled', 'fetch', 'transport', 1, 'switch'],
+  ['officialDocsEnabled', 'search', null, 0, 'switch'],
+  ['newsFreshnessEnabled', 'search', null, 0, 'switch'],
+  ['chineseSearchOrder', 'routing', 'orders', 1, 'text'],
+  ['defaultSearchOrder', 'routing', 'orders', 1, 'text'],
+  ['fetchOrder', 'routing', 'orders', 1, 'text'],
+  ['cleanFetchOrder', 'routing', 'orders', 1, 'text'],
+  ['enrichEnabled', 'fetch', null, 0, 'switch'],
+  ['enrichTopN', 'fetch', 'enrich', 1, 'number'],
+  ['enrichSummaryMinChars', 'fetch', 'enrich', 1, 'number'],
+  ['enrichSummaryMaxChars', 'fetch', 'enrich', 1, 'number'],
+  ['requestTimeoutMs', 'routing', 'limits', 1, 'number'],
+  ['maxFetchChars', 'routing', 'limits', 1, 'number'],
+  ['maxSnippetChars', 'routing', 'limits', 1, 'number'],
+  ['minDirectHtmlChars', 'routing', 'limits', 1, 'number'],
+  ['searchCacheTtlMs', 'routing', 'limits', 1, 'number'],
+  ['searchCacheMaxEntries', 'routing', 'limits', 1, 'number'],
+  ['fetchCacheTtlMs', 'routing', 'limits', 1, 'number'],
+  ['fetchCacheMaxEntries', 'routing', 'limits', 1, 'number'],
+  ['fallbackFailureClasses', 'routing', 'fallback', 1, 'checkgroup'],
+  ['breakerFailureThreshold', 'routing', 'fallback', 1, 'number'],
+  ['breakerCooldownMs', 'routing', 'fallback', 1, 'number'],
 ];
+const SERVICE_SUFFIX_RULES: readonly [suffix: string, control: string, advanced: 0 | 1, fold?: string][] = [
+  ['Enabled', 'switch', 0],
+  ['ApiKeyEnv', 'text', 1],
+  ['BaseURL', 'text', 1],
+  ['FetchBaseURL', 'text', 1],
+  ['SearchEnabled', 'switch', 0, 'search'],
+  ['FetchEnabled', 'switch', 0, 'fetch'],
+  ['IncludeAnswer', 'switch', 0, 'search'],
+  ['Tag', 'text', 1],
+  ['Zone', 'menu', 0],
+  ['CleanContent', 'switch', 0, 'fetch'],
+  ['SearchMode', 'menu', 0],
+  ['IncludeMetadata', 'switch', 0, 'search'],
+];
+const SERVICE_PREFIXES = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'http'];
+const keysOfGeneral = new Set(GENERAL_RULES.map(([key]) => key));
+const PRESENTATION_ROWS: RuleTuple[] = [
+  ...GENERAL_RULES,
+  ...SERVICE_PREFIXES.flatMap((service) =>
+    SERVICE_SUFFIX_RULES.map(([suffix, control, advanced, fold]): RuleTuple | null => {
+      const key = `${service}${suffix}`;
+      const spec = specByKey.get(key);
+      if (spec === undefined || keysOfGeneral.has(key)) return null;
+      return [key, 'backends', `backend:${service}`, advanced, control, fold];
+    }).filter((row): row is RuleTuple => row !== null),
+  ),
+  ...SETTINGS_SPEC.filter((spec) => spec.path.endsWith('.networkMode')).map((spec): RuleTuple => [
+    spec.key,
+    'backends',
+    `backend:${spec.path.split('.')[0]}`,
+    1,
+    'menu',
+  ]),
+];
+
+const UI_PRESENTATION = PRESENTATION_ROWS.map(([key, card, group, advanced, control, fold]) => ({
+  key,
+  card,
+  group,
+  level: advanced === 1 ? 'advanced' : 'common',
+  control,
+  ...(fold === undefined ? {} : { fold }),
+}));
 
 export const SETTINGS_UI: SettingsRow[] = UI_PRESENTATION.map((row) => {
   const spec = specByKey.get(row.key);

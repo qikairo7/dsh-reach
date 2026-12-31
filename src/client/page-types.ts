@@ -31,7 +31,7 @@ export type FocusNodes = {
   back: Map<string, HTMLElement | null>;
 };
 
-export type BackendStatus = { dot: 'idle' | 'warning' | 'done' | null; tone: string; text: string; key: string };
+export type BackendStatus = { dot: 'idle' | 'warning' | 'done' | 'error' | null; tone: string; text: string; key: string };
 
 export type BackendView = {
   referenceRow: SettingsRow | undefined;

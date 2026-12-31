@@ -1,18 +1,31 @@
-import type { Part, PrimitiveInstance } from '@ui-sdk/core';
+import type { Part } from '@ui-sdk/core';
 import { switchPrimitive } from '@ui-sdk/core/switch';
 import { checkbox } from '@ui-sdk/core/checkbox';
 import { radioGroup } from '@ui-sdk/core/radio';
 import { tabs } from '@ui-sdk/core/tabs';
-import { input } from '@ui-sdk/core/input';
 import { attrs as kernelAttrs, handlers as kernelHandlers, present as kernelPresent, ref as kernelRef } from '@ui-sdk/core/renderer';
 import type { HostProps, HostPrimitive, HostPrimitives, HostReact, RenderNode } from './host.ts';
-import type { CallAnnotation } from '../callAnnotationTypes.ts';
 
 type Dict = Record<string, unknown>;
 type H = HostReact['createElement'];
+type InstanceLike = {
+  id: string;
+  setOptions(next: never): void;
+  subscribe(listener: () => void): () => void;
+  destroy(): void;
+  part(slot: never, props?: never): Part;
+};
+type FactoryOptions = {
+  checked?: boolean;
+  disabled?: boolean;
+  value?: string;
+  onValueChange?: (value: string) => void;
+  onCheckedChange?: (checked: boolean) => void;
+};
+type Factory = (id: string, options: FactoryOptions) => InstanceLike;
 
 const BOOLEAN_ATTRS = new Set(['disabled', 'hidden', 'required', 'readOnly', 'inert', 'multiple']);
-const EVENT_PROPS: Record<string, string> = {
+const EVENT_PROPS: Dict = {
   click: 'onClick',
   keydown: 'onKeyDown',
   keyup: 'onKeyUp',
@@ -24,6 +37,14 @@ const EVENT_PROPS: Record<string, string> = {
   pointerenter: 'onPointerEnter',
   pointerleave: 'onPointerLeave',
 };
+const FRAMEWORK_HOST = {
+  by: 'framework',
+  attaches: ['click', 'keydown', 'keyup', 'input', 'focus', 'blur', 'pointerdown', 'pointerenter', 'pointerleave'],
+} as const;
+
+function stringCallback(fn: HostProps['onChange']): ((value: string) => void) | undefined {
+  return typeof fn === 'function' ? (value: string) => Reflect.apply(fn, undefined, [value]) : undefined;
+}
 
 function joined(...values: unknown[]): string | undefined {
   const text = values.filter((value): value is string => typeof value === 'string' && value.length > 0).join(' ');
@@ -39,37 +60,22 @@ function toReactAttr(name: string, value: unknown): [string, unknown] {
   return [name, value];
 }
 
-function useInstance(react: HostReact, factory: (id: string, initialOptions: Dict) => PrimitiveInstance, options: Dict): PrimitiveInstance {
-  const callbacksRef = react.useState(() => {
-    const refs: Record<string, { current: unknown }> = {};
-    for (const key of Object.keys(options)) {
-      if (key.startsWith('on')) refs[key] = { current: undefined };
-    }
-    return refs;
-  })[0];
-  const stableCallbacks: Dict = {};
-  for (const [key, ref] of Object.entries(callbacksRef)) {
-    ref.current = options[key];
-    stableCallbacks[key] = (value: unknown) => {
-      const fn = ref.current as ((next: unknown) => unknown) | undefined;
-      return fn?.(value);
-    };
-  }
-  const [instance] = react.useState(() => factory(`reach-${Math.random().toString(36).slice(2, 10)}`, { ...options, ...stableCallbacks }));
+function useInstance(react: HostReact, factory: Factory, options: FactoryOptions): InstanceLike {
+  const [box] = react.useState(() => ({ current: options }));
+  box.current = options;
+  const [callbacks] = react.useState(() => ({
+    onValueChange: (value: string) => box.current.onValueChange?.(value),
+    onCheckedChange: (checked: boolean) => box.current.onCheckedChange?.(checked),
+  }));
+  const [instance] = react.useState(() => factory(`reach-${Math.random().toString(36).slice(2, 10)}`, { ...options, ...callbacks }));
   const [, bump] = react.useState(0);
-  instance.setOptions({ ...options, ...stableCallbacks, id: instance.id });
+  instance.setOptions({ ...options, ...callbacks, id: instance.id } as never);
   react.useEffect(() => instance.subscribe(() => bump((value) => value + 1)), [instance]);
   react.useEffect(() => () => instance.destroy(), [instance]);
   return instance;
 }
 
-const FRAMEWORK_HOST = {
-  by: 'framework' as const,
-  attaches: ['click', 'keydown', 'keyup', 'input', 'focus', 'blur', 'pointerdown'],
-};
-
 function partBindings(react: HostReact, part: Part, extra: Dict, tag: string, ...children: RenderNode[]): RenderNode {
-  if (!part || !('owner' in part)) return null;
   commitProps(part, extra);
   if (!kernelPresent(part, part.props)) return null;
   const cleanupRef = react.useState<{ current?: () => void }>(() => ({}))[0];
@@ -92,7 +98,7 @@ function partBindings(react: HostReact, part: Part, extra: Dict, tag: string, ..
   }
   for (const [eventName, handler] of Object.entries(kernelHandlers(part))) {
     const prop = EVENT_PROPS[eventName];
-    if (prop !== undefined) props[prop] = handler;
+    if (typeof prop === 'string') props[prop] = handler;
   }
   for (const [key, value] of Object.entries(extra)) {
     if (value === undefined) {
@@ -105,11 +111,17 @@ function partBindings(react: HostReact, part: Part, extra: Dict, tag: string, ..
         inner(event);
         (value as (event: unknown) => void)(event);
       };
-    } else if (key === 'children') {
-      continue;
-    } else {
+    } else if (key !== 'children') {
       props[key] = value;
     }
+  }
+  const authorRef = extra.ref as ((node: unknown) => void) | undefined;
+  if (authorRef !== undefined) {
+    const innerRef = props.ref as (node: unknown) => void;
+    props.ref = (node: unknown) => {
+      innerRef(node);
+      authorRef(node);
+    };
   }
   return children.length > 0 ? react.createElement(tag, props, ...children) : react.createElement(tag, props, extra.children);
 }
@@ -117,14 +129,14 @@ function partBindings(react: HostReact, part: Part, extra: Dict, tag: string, ..
 function commitProps(part: Part, extra: Dict): void {
   const merged: Dict = { ...part.props };
   for (const [key, value] of Object.entries(extra)) {
-    if (key.startsWith('on') || key === 'className' || key === 'class' || key === 'children') continue;
+    if (key.startsWith('on') || key === 'className' || key === 'class' || key === 'children' || key === 'ref') continue;
     merged[key] = value;
   }
   part.props = merged;
 }
 
-function iconSvg(h: H, kind: 'chevron', props: HostProps = {}): RenderNode {
-  const size = typeof props.size === 'number' ? props.size : 14;
+function iconSvg(h: H, props: HostProps = {}): RenderNode {
+  const size = typeof props.size === 'number' ? props.size : 16;
   return h(
     'svg',
     {
@@ -140,200 +152,179 @@ function iconSvg(h: H, kind: 'chevron', props: HostProps = {}): RenderNode {
       focusable: 'false',
       className: typeof props.className === 'string' ? props.className : undefined,
     },
-    [h('path', { key: 'p', d: 'm6 9 6 6 6-6' })],
+    h('path', { d: 'm6 9 6 6 6-6' }),
   );
-}
-
-function createToggle(react: HostReact, kind: 'switch' | 'checkbox'): HostPrimitive {
-  const factory = kind === 'switch' ? switchPrimitive : checkbox;
-  const h: H = react.createElement.bind(react) as H;
-  return (props: HostProps = {}) => {
-    const onChange = props.onChange as ((next: boolean) => unknown) | undefined;
-    const instance = useInstance(
-      react,
-      (uid, init) =>
-        factory({
-          id: uid,
-          checked: props.checked === true,
-          disabled: props.disabled === true,
-          onCheckedChange: (checked: boolean) => (init.onCheckedChange as (v: boolean) => void)(checked),
-        } as never) as unknown as PrimitiveInstance,
-      { checked: props.checked === true, disabled: props.disabled === true, onCheckedChange: onChange },
-    );
-    const part = instance.part('root', { disabled: props.disabled === true });
-    const className = kind === 'switch' ? 'dshws-switch' : 'dshws-checkbox';
-    const elementId = typeof props.id === 'string' ? props.id : `${instance.id}-${kind}`;
-    const describedBy = typeof props.describedBy === 'string' ? props.describedBy : undefined;
-    return h(
-      'div',
-      { className: kind === 'switch' ? 'dshws-switch-row' : 'dshws-check-row' },
-      partBindings(
-        react,
-        part,
-        {
-          id: elementId,
-          className: joined(className, props.className),
-          ...(props.showLabel === false ? { 'aria-label': props.label } : {}),
-          ...(describedBy ? { 'aria-describedby': describedBy } : {}),
-        },
-        'button',
-      ),
-      props.showLabel === false || props.label === undefined
-        ? null
-        : h('label', { htmlFor: elementId, className: 'dshws-check-label' }, props.label),
-    );
-  };
 }
 
 export function createReachPrimitives(react: HostReact): HostPrimitives {
   const h: H = react.createElement.bind(react) as H;
-  const Switch = createToggle(react, 'switch');
-  const Checkbox = createToggle(react, 'checkbox');
+  const createToggle =
+    (kind: 'switch' | 'checkbox'): HostPrimitive =>
+    (props: HostProps = {}) => {
+      const disabled = props.disabled === true;
+      const factory: Factory = (uid, init) =>
+        kind === 'switch'
+          ? switchPrimitive({
+              id: uid,
+              checked: init.checked === true,
+              disabled: init.disabled === true,
+              onCheckedChange: (checked) => init.onCheckedChange?.(checked),
+            })
+          : checkbox({
+              id: uid,
+              checked: init.checked === true,
+              disabled: init.disabled === true,
+              onCheckedChange: (checked) => init.onCheckedChange?.(checked === true),
+            });
+      const instance = useInstance(react, factory, {
+        checked: props.checked === true,
+        disabled,
+        onCheckedChange: props.onChange as ((checked: boolean) => void) | undefined,
+      });
+      const part = instance.part('root' as never, { disabled } as never);
+      const elementId = typeof props.id === 'string' ? props.id : `${instance.id}-${kind}`;
+      return h(
+        'div',
+        { className: kind === 'switch' ? 'dshws-switch-row' : 'dshws-check-row' },
+        partBindings(
+          react,
+          part,
+          {
+            id: elementId,
+            className: joined(kind === 'switch' ? 'dshws-switch' : 'dshws-checkbox', props.className),
+            ...(props.showLabel === false ? { 'aria-label': props.label } : {}),
+            ...(typeof props.describedBy === 'string' ? { 'aria-describedby': props.describedBy } : {}),
+          },
+          'button',
+        ),
+        props.showLabel === false || props.label === undefined
+          ? null
+          : h('label', { htmlFor: elementId, className: 'dshws-check-label' }, props.label),
+      );
+    };
+  const Switch = createToggle('switch');
+  const Checkbox = createToggle('checkbox');
   const fieldFeedback = (baseId: string, invalid: boolean, errorText: unknown, hint: unknown): RenderNode => {
-    const errorId = `${baseId}-error`;
-    const hintId = `${baseId}-hint`;
-    return invalid
-      ? h('p', { id: errorId, role: 'alert', className: 'dshws-field-error' }, errorText)
-      : hint
-        ? h('p', { id: hintId, className: 'dshws-field-note' }, hint)
-        : null;
+    if (invalid) return h('p', { id: `${baseId}-error`, role: 'alert', className: 'dshws-field-error' }, errorText);
+    return hint ? h('p', { id: `${baseId}-hint`, className: 'dshws-field-note' }, hint) : null;
   };
-  function ChoiceItem({
+  const ChoiceItem = ({
     instance,
     option,
     disabled,
   }: {
-    instance: PrimitiveInstance;
+    instance: InstanceLike;
     option: { value: string; label: string };
     disabled: boolean;
-  }) {
-    const part = instance.part('root', { value: option.value, disabled });
-    return partBindings(react, part, { className: 'dshws-segment' }, 'button', option.label);
-  }
+  }) =>
+    partBindings(
+      react,
+      instance.part('root' as never, { value: option.value, disabled } as never),
+      { className: 'dshws-segment' },
+      'button',
+      option.label,
+    );
   const ChoiceGroup: HostPrimitive = (props: HostProps = {}) => {
     const items = Array.isArray(props.options) ? (props.options as Array<{ value: string; label: string }>) : [];
     const selected = String(props.value ?? items[0]?.value ?? '');
-    const onChange = props.onChange as ((value: string) => unknown) | undefined;
+    const disabled = props.disabled === true;
     const instance = useInstance(
       react,
       (uid, init) =>
         radioGroup({
           id: uid,
           value: selected,
-          disabled: props.disabled === true,
-          onValueChange: (value: string | null) => {
-            if (value !== null) (init.onValueChange as (next: string) => void)(value);
+          disabled,
+          onValueChange: (value) => {
+            if (value !== null) init.onValueChange?.(value);
           },
-        } as never) as unknown as PrimitiveInstance,
-      { value: selected, disabled: props.disabled === true, onValueChange: onChange },
+        }),
+      { value: selected, disabled, onValueChange: stringCallback(props.onChange) },
     );
     return partBindings(
       react,
-      instance.part('group', {}),
-      { className: 'dshws-segmented', 'aria-label': props.label },
+      instance.part('group' as never, {} as never),
+      { className: joined('dshws-segmented', props.className), 'aria-label': props.label },
       'div',
-      ...items.map((option) => h(ChoiceItem, { key: option.value, instance, option, disabled: props.disabled === true })),
+      ...items.map((option) => h(ChoiceItem, { key: option.value, instance, option, disabled })),
     );
   };
-
-  const tabControl =
-    (className: string): HostPrimitive =>
-    (props: HostProps = {}) => {
-      const options = Array.isArray(props.options) ? (props.options as Array<{ value: string; label: string }>) : [];
-      const id = typeof props.id === 'string' ? props.id : 'reach-tabs';
-      const selected = typeof props.value === 'string' ? props.value : options[0]?.value;
-      const onChange = props.onChange as ((value: string) => unknown) | undefined;
-      const disabled = props.disabled === true;
-      const controls = typeof props.controls === 'string' ? props.controls : undefined;
-      const instance = useInstance(
-        react,
-        (uid, init) =>
-          tabs({
-            id: uid,
-            value: selected,
-            onValueChange: (value: string | null) => {
-              if (value !== null) (init.onValueChange as (next: string) => void)(value);
-            },
-          } as never) as unknown as PrimitiveInstance,
-        { value: selected, onValueChange: onChange },
-      );
-      return partBindings(
-        react,
-        instance.part('list', {}),
-        { className, 'aria-label': props.label },
-        'div',
-        ...options.map((option) => {
-          const part = instance.part('tab', { value: option.value, disabled });
-          return partBindings(
-            react,
-            part,
-            {
-              key: option.value,
-              id: `${id}-${option.value}`,
-              'aria-controls': controls ? `${controls}-${option.value}` : undefined,
-              className: 'dshws-segment',
-            },
-            'button',
-            option.label,
-          );
-        }),
-      );
-    };
-
-  const ValueField: HostPrimitive = (props: HostProps = {}) => {
-    const onEdit = props.onEdit as ((text: string) => unknown) | undefined;
-    const text = String(props.text ?? '');
+  const SegmentedControl: HostPrimitive = (props: HostProps = {}) => {
+    const options = Array.isArray(props.options) ? (props.options as Array<{ value: string; label: string }>) : [];
+    const id = typeof props.id === 'string' ? props.id : 'reach-tabs';
+    const selected = typeof props.value === 'string' ? props.value : options[0]?.value;
     const disabled = props.disabled === true;
+    const controls = typeof props.controls === 'string' ? props.controls : undefined;
     const instance = useInstance(
       react,
       (uid, init) =>
-        input({
+        tabs({
           id: uid,
-          value: text,
-          onValueChange: (value: string) => (init.onValueChange as (next: string) => void)(value),
-        } as never) as unknown as PrimitiveInstance,
-      { value: text, onValueChange: onEdit },
+          value: selected,
+          onValueChange: (value) => {
+            if (value !== null) init.onValueChange?.(value);
+          },
+        }),
+      { value: selected, onValueChange: stringCallback(props.onChange) },
     );
+    return partBindings(
+      react,
+      instance.part('list' as never, {} as never),
+      { className: joined('dshws-segmented', props.className), 'aria-label': props.label },
+      'div',
+      ...options.map((option) =>
+        partBindings(
+          react,
+          instance.part('tab' as never, { value: option.value, disabled } as never),
+          {
+            key: option.value,
+            id: `${id}-${option.value}`,
+            'aria-controls': controls ? `${controls}-${option.value}` : undefined,
+            className: 'dshws-segment',
+          },
+          'button',
+          option.label,
+        ),
+      ),
+    );
+  };
+  const ValueField: HostPrimitive = (props: HostProps = {}) => {
+    const text = String(props.text ?? '');
     const invalid = props.invalid === true;
     const id = String(props.id ?? 'reach-input');
-    const errorId = `${id}-error`;
-    const hintId = props.hint ? `${id}-hint` : undefined;
     return h(
       'div',
       { className: 'dshws-value-box' },
-      h('label', { htmlFor: props.id, className: 'dshws-field-label' }, props.label),
-      partBindings(
-        react,
-        instance.part('root', {}),
-        {
-          id: props.id,
-          type: 'text',
-          inputMode: props.numeric === true ? 'decimal' : undefined,
-          value: text,
-          disabled,
-          'aria-invalid': invalid ? 'true' : undefined,
-          'aria-describedby': invalid ? errorId : hintId,
-          className: 'dshws-input',
-        },
-        'input',
-      ),
+      h('label', { htmlFor: id, className: 'dshws-field-label' }, props.label),
+      h('input', {
+        id,
+        type: 'text',
+        inputMode: props.numeric === true ? 'decimal' : undefined,
+        value: text,
+        disabled: props.disabled === true,
+        'aria-invalid': invalid ? 'true' : undefined,
+        'aria-describedby': invalid ? `${id}-error` : props.hint ? `${id}-hint` : undefined,
+        className: props.numeric === true ? 'dshws-input dshws-input-number' : 'dshws-input',
+        onChange: (event: { target?: { value?: unknown } }) =>
+          (props.onEdit as ((value: string) => void) | undefined)?.(String(event.target?.value ?? '')),
+      }),
       props.overridden === true
         ? h(
             'div',
             { className: 'dshws-value-row' },
-            h('button', { type: 'button', className: 'dshws-undo', disabled, onClick: props.onReset }, props.resetLabel),
+            h(
+              'button',
+              { type: 'button', className: 'dshws-undo', disabled: props.disabled === true, onClick: props.onReset },
+              props.resetLabel,
+            ),
           )
         : null,
       fieldFeedback(id, invalid, props.invalidLabel, props.hint),
     );
   };
-
   const SecretField: HostPrimitive = (props: HostProps = {}) => {
     const id = `${String(props.id ?? 'reach-secret')}-input`;
-    const onEdit = props.onEdit as ((text: string) => unknown) | undefined;
     const invalid = props.invalid === true;
-    const errorId = `${id}-error`;
-    const hintId = `${id}-hint`;
     return h(
       'div',
       { className: 'dshws-secret-box' },
@@ -347,30 +338,65 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
         spellCheck: false,
         className: 'dshws-input',
         'aria-invalid': invalid ? 'true' : undefined,
-        'aria-describedby': invalid ? errorId : props.hint ? hintId : undefined,
-        onChange: (event: { target?: { value?: unknown } }) => onEdit?.(String(event.target?.value ?? '')),
+        'aria-describedby': invalid || props.hint ? `${id}-error` : undefined,
+        onChange: (event: { target?: { value?: unknown } }) =>
+          (props.onEdit as ((text: string) => void) | undefined)?.(String(event.target?.value ?? '')),
       }),
-      fieldFeedback(id, invalid, props.hint, props.hint),
+      fieldFeedback(id, invalid, props.hint, undefined),
       props.stateLabel ? h('span', { className: 'dshws-sr-only' }, props.stateLabel) : null,
     );
   };
-
   const Button: HostPrimitive = (props: HostProps = {}) => {
     const variant = typeof props.variant === 'string' ? props.variant : 'outline';
-    const sizeClass = props.size === 'sm' ? 'dshws-button-sm' : undefined;
+    const busy = props['aria-busy'] === true || props['aria-busy'] === 'true';
     return h(
       'button',
       {
         disabled: props.disabled === true,
-        'aria-busy': props['aria-busy'],
+        'aria-busy': busy ? 'true' : 'false',
         type: 'button',
-        className: joined('dshws-button', `dshws-button-${variant}`, sizeClass, props.className),
+        className: joined('dshws-button', `dshws-button-${variant}`, props.size === 'sm' ? 'dshws-button-sm' : undefined, props.className),
         onClick: props.onClick,
       },
       props.children,
     );
   };
-
+  const Disclosure: HostPrimitive = (props: HostProps = {}) => {
+    const open = props.open === true;
+    const panelId = typeof props.panelId === 'string' ? props.panelId : 'reach-disclosure';
+    return h(
+      'div',
+      {
+        className: joined('dshws-disclosure', props.className),
+        ...(props.attrs as Dict | undefined),
+        'data-open': open ? 'true' : 'false',
+      },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshws-disclosure-trigger',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-controls': panelId,
+          ...((props.triggerAttrs as Dict | undefined) ?? {}),
+          onClick: () => (props.onOpenChange as ((next: boolean) => void) | undefined)?.(!open),
+        },
+        props.trigger,
+        iconSvg(h, { size: 16, className: 'dshws-chevron' }),
+      ),
+      h(
+        'div',
+        {
+          id: panelId,
+          className: 'dshws-disclosure-panel',
+          'data-open': open ? 'true' : 'false',
+          'aria-hidden': open ? undefined : 'true',
+          inert: open ? undefined : true,
+        },
+        h('div', { className: 'dshws-disclosure-inner' }, props.children),
+      ),
+    );
+  };
   const SettingsForm: HostPrimitive = (props: HostProps = {}) => {
     const state = (props.state ?? {}) as {
       writable?: boolean;
@@ -379,12 +405,7 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
       saving?: boolean;
       failed?: string | null;
     };
-    const labels = (props.labels ?? {}) as {
-      readOnly?: string;
-      save?: string;
-      saving?: string;
-      discard?: string;
-    };
+    const labels = (props.labels ?? {}) as { readOnly?: string; save?: string; saving?: string; discard?: string; unsavedChanges?: string };
     const busy = state.saving === true;
     return h(
       'div',
@@ -395,20 +416,21 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
         'div',
         { className: 'dshws-form-actions' },
         state.failed
-          ? h('p', { className: 'dshws-save-failure', role: 'alert', 'data-save-failure': true }, state.failed)
-          : h('span', { className: 'dshws-form-spacer' }),
+          ? null
+          : h('p', { className: 'dshws-form-feedback', role: 'status' }, state.dirty === true ? labels.unsavedChanges : ''),
+        state.failed ? h('p', { className: 'dshws-save-failure', role: 'alert', 'data-save-failure': true }, state.failed) : null,
         h(
           'div',
           { className: 'dshws-form-buttons' },
           state.dirty === true
-            ? h(Button, { variant: 'ghost', disabled: busy, onClick: props.onDiscard as () => void }, labels.discard ?? 'Discard')
+            ? h(Button, { variant: 'ghost', disabled: busy, onClick: props.onDiscard as () => void }, labels.discard)
             : null,
           h(
             Button,
             {
               variant: 'primary',
               disabled: busy || state.writable === false || state.dirty !== true || state.invalid === true,
-              'aria-busy': busy ? 'true' : undefined,
+              'aria-busy': busy,
               onClick: props.onSave as () => void,
             },
             busy ? labels.saving : labels.save,
@@ -417,51 +439,16 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
       ),
     );
   };
-
   return {
     Button,
     Checkbox,
     ChoiceGroup,
-    IconChevronDownOutlineRegular: (props: HostProps = {}) => iconSvg(h, 'chevron', props),
-    SegmentedControl: tabControl('dshws-segmented'),
+    Disclosure,
+    IconChevronDownOutlineRegular: (props: HostProps = {}) => iconSvg(h, props),
+    SegmentedControl,
     SettingsForm,
     SettingsSecretField: SecretField,
     SettingsValueField: ValueField,
-    StateDot: (props: HostProps = {}) => {
-      return h('span', {
-        'aria-hidden': 'true',
-        'data-state': typeof props.state === 'string' ? props.state : 'idle',
-        className: joined('dshws-state-dot', typeof props.state === 'string' ? `dshws-state-dot-${props.state}` : undefined),
-      });
-    },
     Switch,
   };
-}
-
-export function formatCallAnnotation(annotation: CallAnnotation, zh: boolean): string {
-  const parts: string[] = [];
-  const primary = annotation.providers.filter((name) => name !== 'provider' && name !== 'direct');
-  if (annotation.searches !== undefined) {
-    if (annotation.sources !== undefined && annotation.sources > 0) {
-      parts.push(zh ? `${annotation.sources} 来源` : `${annotation.sources} sources`);
-    }
-    if (annotation.fetches !== undefined && annotation.fetches > 0) {
-      if (annotation.statusCode !== undefined) parts.push(`HTTP ${annotation.statusCode}`);
-      else if (annotation.blocked) parts.push(zh ? '已拦截' : 'Blocked');
-      else if (annotation.outcome === 'failed') parts.push(zh ? '读取未成功' : 'Read failed');
-    }
-    if (annotation.cached) parts.push(zh ? '缓存' : 'Cached');
-    if (primary.length > 0 && (annotation.searches ?? 0) > 0) parts.push(primary[0] as string);
-    return parts.slice(0, 3).join(' · ');
-  }
-  if (annotation.outcome === 'failed') {
-    if (annotation.statusCode !== undefined) return `HTTP ${annotation.statusCode}`;
-    return annotation.blocked ? (zh ? '已拦截' : 'Blocked') : '';
-  } else if (annotation.outcome === 'empty') parts.push(zh ? '无结果' : 'Empty');
-  if (annotation.cached) parts.push(zh ? '缓存' : 'Cached');
-  if (annotation.sources !== undefined) parts.push(zh ? `${annotation.sources} 来源` : `${annotation.sources} sources`);
-  if (annotation.statusCode !== undefined) parts.push(`HTTP ${annotation.statusCode}`);
-  if (primary.length > 0) parts.push(primary[0] as string);
-  if (annotation.fallbacks > 0) parts.push(zh ? `回退 ${annotation.fallbacks}` : `${annotation.fallbacks} fallback`);
-  return parts.slice(0, 3).join(' · ');
 }
