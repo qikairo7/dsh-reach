@@ -166,6 +166,6 @@ dshTest.describe('工具调用注记组件', () => {
     expect(texts.some((text) => text.includes('3') && text.includes('Tavily'))).toBe(true);
     expect(texts.some((text) => text.includes('HTTP 200'))).toBe(true);
     expect(texts.some((text) => text.includes('已拦截') || text.includes('Blocked'))).toBe(true);
-    expect(texts.every((text) => !text.includes('typescriptlang.org'))).toBe(true);
+    expect(texts.every((text) => !/typescriptlang\.org/u.test(text))).toBe(true);
   });
 });

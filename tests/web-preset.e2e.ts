@@ -74,7 +74,7 @@ dshTest.describe('网页工具调用预设', () => {
         const texts = await annotations.allTextContents();
         expect(texts.some((text) => /来源|sources|HTTP/u.test(text))).toBe(true);
         expect(texts.filter((text) => text.trim() === '' || text.includes('失败')).length).toBe(0);
-        expect(texts.every((text) => !text.includes('typescriptlang.org') && !text.includes('127.0.0.1'))).toBe(true);
+        expect(texts.every((text) => !/typescriptlang\.org|127\.0\.0\.1/u.test(text))).toBe(true);
       }
       await saveToolEvidence('web-' + (preset ?? 'default'), mock, screen, browser);
     } finally {
