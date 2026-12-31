@@ -30,6 +30,9 @@
         "tests/host-turn.e2e.ts": {
           "content_hash": "a54d3a1c82f281b724b2f011d20cf8628874b67851cbf153d72c15ad45124ef3"
         },
+        "tests/quality-supplement-breaker.e2e.ts": {
+          "content_hash": "3f4785594e279c97f974a57970ed8b8ac11a2233598d5dd506ba147d0986a54c"
+        },
         "tests/tla.e2e.ts": {
           "content_hash": "ebe8a95a9349249b7a8b86006db5ebad128e7e85d278abf70f28ccd4212d3f0e"
         }
@@ -200,7 +203,7 @@
     "invariant.model_tools_public_flows": {
       "verifier_files": {
         "tests/web-preset.e2e.ts": {
-          "content_hash": "45e4cdb809754f5003258e3a71bc1d597b2f4746b9063be41d3deaebbdc7b094"
+          "content_hash": "ede40ba4b17dab2470d777666bee2a83c1d3fb2f93f57e5096db4e0cb2f0013c"
         },
         "tests/web-tools.e2e.ts": {
           "content_hash": "5c716f28337eb5a4eeeb7d5e82f7e88a8c4f87d20d01d0886a932cd8e32bcf26"
@@ -257,7 +260,7 @@
           "content_hash": "b37481cf4864dab1f48b0d8cf0fab9e93985c52b14d451c1a325fe16352fe050"
         },
         "tests/web-guidance.e2e.ts": {
-          "content_hash": "46c93196fbb14c8c991c7fa76f00f6e8648fad78bff16c972108f2f13a7e21f7"
+          "content_hash": "66be4db9d55907848c64c4a3c17e2d5781289b0d4d05b945ae5925c3faae0b06"
         },
         "tests/x-session.e2e.ts": {
           "content_hash": "9edb3585865920e1f4dbac161c51b00b420188b31d9cbd81983635867f577fa1"

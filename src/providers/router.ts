@@ -8,7 +8,7 @@ import { ProviderRunner, ProviderSkipError, providerCapabilityEnabled } from '..
 import { attemptsAfterSkip, canAttempt, cloudFetchLimit, cloudLimitAfterRejection, stopAfterCloudSkip } from '../attemptPolicy.ts';
 import { CacheWaitInterrupted, ResultCache } from '../cache.ts';
 import { fetchCacheKey } from '../cacheKey.ts';
-import { fetchDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
+import { combineDeadlineSignal, fetchDeadlineMs, isInternalDeadline, remainingMs } from '../deadline.ts';
 import { usesPresetOrder } from '../roles.ts';
 import {
   activeCloudFetchOrder,
@@ -207,7 +207,7 @@ export class AutoFetchProvider {
       },
       remainingMs(deadlineAt, Date.now()),
     );
-    const requestSignal = signal === undefined ? deadlineController.signal : AbortSignal.any([signal, deadlineController.signal]);
+    const requestSignal = combineDeadlineSignal(signal, deadlineController.signal);
     const loadFetch = async (): Promise<WebFetchResult> => {
       let weakResult: WebFetchResult | undefined;
       let directError: unknown;

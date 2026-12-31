@@ -17,7 +17,7 @@
   ],
   "project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "config/**/*.ts"],
   "ignoreExportsUsedInFile": true,
-  "ignoreDependencies": ["@dshq/cli", "react", "@deepseek-ai/dsh-client-ui-primitives"],
+  "ignoreDependencies": ["@dshq/cli"],
   "ignoreBinaries": ["ael", "dsh", "taskkill.exe", "help", "uv", "codex"],
   "ignoreUnresolved": ["./service.mjs", "./intercept.mjs", "./fake-gh.mjs", "./offline.mjs", "./github.mjs", "./fake.mjs"]
 }

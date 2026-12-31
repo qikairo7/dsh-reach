@@ -12,6 +12,7 @@ export type DshSession = {
   origin: string;
   profileDir: string;
   modelPort?: number;
+  dshVersion?: string;
 };
 
 function sessionOf(value: unknown): DshSession {
@@ -30,11 +31,12 @@ function sessionOf(value: unknown): DshSession {
   if (profileRelative === '' || profileRelative.startsWith('..') || isAbsolute(profileRelative)) {
     throw new Error('isolated DSH profile must be below the system temporary directory');
   }
-  if (!('modelPort' in value)) return { loginUrl, origin, profileDir };
+  const version = 'dshVersion' in value && typeof value.dshVersion === 'string' ? value.dshVersion : undefined;
+  if (!('modelPort' in value)) return { loginUrl, origin, profileDir, ...(version === undefined ? {} : { dshVersion: version }) };
   const { modelPort } = value;
   if (typeof modelPort !== 'number' || !Number.isInteger(modelPort) || modelPort < 1 || modelPort > 65535)
     throw new Error('Invalid mock model port');
-  return { loginUrl, origin, profileDir, modelPort };
+  return { loginUrl, origin, profileDir, modelPort, ...(version === undefined ? {} : { dshVersion: version }) };
 }
 
 const baseDshTest = test.extend<{ dsh: DshSession }>({
@@ -82,8 +84,8 @@ function redactLocalPaths(text: string) {
 
 export type AgentPreset = 'standard' | 'ptc';
 
-export function agentPreset(): AgentPreset {
-  const preset = process.env.DSH_E2E_PRESET ?? 'standard';
+export function agentPreset(dshVersion?: string): AgentPreset {
+  const preset = process.env.DSH_E2E_PRESET ?? (dshVersion === '0.4.1-alpha.1' ? 'ptc' : 'standard');
   if (preset !== 'standard' && preset !== 'ptc') throw new Error(`Unexpected agent preset: ${preset}`);
   return preset;
 }
@@ -146,10 +148,10 @@ async function dismissOneDialog(screen: Screen) {
 const maxRounds = 150;
 const requiredConsecutive = 2;
 
-export async function dismissDialogs(screen: Screen, maxChecks = maxRounds) {
+export async function dismissDialogs(screen: Screen, maxChecks = maxRounds, dshVersion?: string) {
   if (!Number.isSafeInteger(maxChecks) || maxChecks < requiredConsecutive || maxChecks > maxRounds)
     throw new Error(`Expected a readiness check limit between ${requiredConsecutive} and ${maxRounds}, got ${maxChecks}`);
-  const preset = agentPreset();
+  const preset = agentPreset(dshVersion);
   const control = readinessControl(screen, preset).first();
   let checks = 0;
   let dialogs = 0;
@@ -176,7 +178,7 @@ export async function openDsh(app: { open(path?: string): Promise<void> }, scree
     .getByRole('button', { name: /^(插件|Plugins)$/u })
     .first()
     .waitFor();
-  await dismissDialogs(screen);
+  await dismissDialogs(screen, maxRounds, session.dshVersion);
   await screen
     .getByRole('button', { name: /^(插件|Plugins)$/u })
     .first()
