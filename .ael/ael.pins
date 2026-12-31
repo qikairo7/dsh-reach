@@ -617,7 +617,7 @@
         },
         "src::settings::DEFAULT_SETTINGS": {
           "file": "src/settings.ts",
-          "signature_hash": "20b570ec46d9de365dfd28193ea94b68b11556d39a55e84dc6ac67e522679f35"
+          "signature_hash": "27b95df16346ce7ac9854510d40ea4607e7ebc09e914c6ee252b0755381cd744"
         },
         "src::sharedCooldown::createSharedCooldownStore": {
           "file": "src/sharedCooldown.ts",

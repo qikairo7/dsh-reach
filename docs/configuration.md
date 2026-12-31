@@ -46,6 +46,7 @@
 | 设置                         | 配置键            | 默认值  | 取值            |
 | ---------------------------- | ----------------- | ------- | --------------- |
 | 通过 FxEmbed 读取 X 公开帖子 | `fxEmbedEnabled`  | `false` | `true`, `false` |
+| X 代理地址                   | `xProxyUrl`       | `""`    | 文本            |
 | 使用 X 登录态                | `xSessionEnabled` | `false` | `true`, `false` |
 
 ### 来源顺序与重试

@@ -97,6 +97,8 @@ export const en = {
   fIntentRouting: 'Intent routing',
   fFxEmbedEnabled: 'Read public X posts via FxEmbed',
   hFxEmbedEnabled: 'Send public post IDs to api.fxtwitter.com.',
+  fXProxyUrl: 'X proxy URL',
+  hXProxyUrl: 'Optional http proxy URL.',
   fXSessionEnabled: 'Use an X session',
   hXSessionEnabled: 'Use DSH_REACH_X_COOKIE on x.com only.',
   hIntentRouting: 'Use the role-table order when a technical, news or Chinese-community route matches.',

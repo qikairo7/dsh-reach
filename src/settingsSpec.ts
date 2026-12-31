@@ -31,6 +31,7 @@ const BASE_SETTINGS_SPEC = [
   { key: 'cleanExtractProviders', path: 'cleanExtractProviders', kind: 'order' },
   { key: 'intentRouting', path: 'intentRouting', kind: 'boolean' },
   { key: 'fxEmbedEnabled', path: 'fxEmbedEnabled', kind: 'boolean' },
+  { key: 'xProxyUrl', path: 'xProxyUrl', kind: 'string' },
   { key: 'xSessionEnabled', path: 'xSessionEnabled', kind: 'boolean' },
   {
     key: 'languageRouting',

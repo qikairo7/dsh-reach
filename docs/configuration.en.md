@@ -46,6 +46,7 @@ Enter only a reference name in credential fields. Save the secret on the setting
 | Setting                         | Profile key       | Default | Values          |
 | ------------------------------- | ----------------- | ------- | --------------- |
 | Read public X posts via FxEmbed | `fxEmbedEnabled`  | `false` | `true`, `false` |
+| X proxy URL                     | `xProxyUrl`       | `""`    | Text            |
 | Use an X session                | `xSessionEnabled` | `false` | `true`, `false` |
 
 ### Source order and retries
