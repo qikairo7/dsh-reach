@@ -186,8 +186,8 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       const moved = merged.results.find((row: { id: string }) => row.id === artifactRow.id);
       expect(moved.attempts[0].artifacts.at(-1).path).toBe('part-3/screens/sample.png');
     } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(staging, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+      rmSync(staging, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     }
   });
 });

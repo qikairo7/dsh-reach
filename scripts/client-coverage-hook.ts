@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -86,7 +86,8 @@ if (covDir && process.env.DSH_E2E_COVERAGE === '1' && existsSync(join(root, 'dis
     .trimEnd();
   if (!bundle) throw new Error('Empty client bundle');
 
-  const requireFromWeb = createRequire(join(root, 'node_modules', '@e2e-dev', 'web', 'dist', 'index.js'));
+  const webEntry = realpathSync(join(root, 'node_modules', '@e2e-dev', 'web', 'dist', 'index.js'));
+  const requireFromWeb = createRequire(webEntry);
   const cdpPath = requireFromWeb.resolve('@e2e-dev/dom/cdp');
   const { Connection } = (await import(pathToFileURL(cdpPath).href)) as {
     Connection: { prototype: ConnectionProto };
@@ -142,7 +143,7 @@ if (covDir && process.env.DSH_E2E_COVERAGE === '1' && existsSync(join(root, 'dis
     track.sampling = trackBackground(
       (async () => {
         try {
-          startTrack(track);
+          if (!track.starting) return;
           await track.starting;
           if (track.session.detached || track.connection.isClosed()) return;
           const cov = (await track.session.send('Profiler.takePreciseCoverage')) as {
@@ -234,13 +235,6 @@ if (covDir && process.env.DSH_E2E_COVERAGE === '1' && existsSync(join(root, 'dis
       trackBackground(sampleTrack(track));
     }
     return originalDetachSession.call(this, sessionId);
-  };
-
-  const originalConnectionSession = Connection.prototype.session;
-  Connection.prototype.session = function (this: CdpConnectionLike, sessionId: string) {
-    const session = originalConnectionSession.call(this, sessionId);
-    if (sessionId !== '') ensureTrack(session);
-    return session;
   };
 
   const timer = setInterval(() => {

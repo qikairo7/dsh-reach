@@ -82,7 +82,7 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
       });
       expect(merge.status).not.toBe(0);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     }
   });
 });
