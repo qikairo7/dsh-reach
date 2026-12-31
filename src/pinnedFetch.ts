@@ -93,6 +93,12 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
       if (incoming !== undefined) incoming.destroy(reason);
     };
     const handle = send(requestOptions, (message) => {
+      if (signal?.aborted === true) {
+        message.destroy(signal.reason);
+        handle.destroy(signal.reason);
+        reject(signal.reason);
+        return;
+      }
       incoming = message;
       const status = message.statusCode ?? 0;
       resolve({

@@ -84,7 +84,7 @@ test.describe('X 代理隧道超时与搜索流边界', { platforms: ['node'], t
     const ac = new AbortController();
     ac.abort(new Error('cancelled before fetch'));
     try {
-      await runPluginFetch(
+      const out = await runPluginFetch(
         {
           xSessionEnabled: true,
           fxEmbedEnabled: false,
@@ -94,6 +94,7 @@ test.describe('X 代理隧道超时与搜索流边界', { platforms: ['node'], t
         postUrl,
         ac.signal,
       );
+      assert.doesNotMatch(out, /just setting up/u, out);
       await new Promise((resolve) => setTimeout(resolve, 300));
       assert.deepEqual(uncaught, []);
     } finally {
