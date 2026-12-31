@@ -25,6 +25,7 @@ test.describe('配置入口归一化', { platforms: ['node'], tags: ['logic', 's
     expect(fieldValue(defaults.defaultSearchOrder)).toBe('anysearch,keenable,exa,tavily,firecrawl,crawl4ai,tinyfish');
     expect(fieldValue(Config({ tavilyApiKeyEnv: '' }).tavilyApiKeyEnv)).toBe('');
     expect(fieldValue(Config({ tavilyApiKeyEnv: ' TAVILY_API_KEY ' }).tavilyApiKeyEnv)).toBe('TAVILY_API_KEY');
+    expect(fieldValue(Config({ defaultSearchOrder: 'Keenable' }).defaultSearchOrder)).toBe('keenable');
 
     for (const bad of [
       { tavilyEnabled: 'true' },

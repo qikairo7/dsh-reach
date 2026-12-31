@@ -1,10 +1,6 @@
 import z from '@deepseek-ai/schemastery';
-import { PROVIDER_IDS } from './catalog.ts';
-import { assertNever, CREDENTIAL_REFERENCE_PATTERN, SETTINGS_SPEC, settingDefault } from './settings.ts';
+import { assertNever, CREDENTIAL_REFERENCE_PATTERN, parseProviderOrder, SETTINGS_SPEC, settingDefault } from './settings.ts';
 import type { SettingsSpec } from './settings.ts';
-
-const PROVIDER_ID_PATTERN = `(?:${PROVIDER_IDS.map((id) => id.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')})`;
-const PROVIDER_ORDER_PATTERN = new RegExp(`^[\\s,;]*(?:${PROVIDER_ID_PATTERN}(?:[\\s,;]+${PROVIDER_ID_PATTERN})*)?[\\s,;]*$`, 'i');
 
 export type ConfigField = ReturnType<typeof configField>;
 
@@ -19,8 +15,19 @@ export function configField(spec: SettingsSpec) {
       return z.union(spec.values).default(settingDefault(spec));
     case 'boolean':
       return z.boolean().default(settingDefault(spec));
-    case 'order':
-      return z.string().pattern(PROVIDER_ORDER_PATTERN).default(settingDefault(spec).join(','));
+    case 'order': {
+      const fallback = settingDefault(spec);
+      return z
+        .transform(z.string(), (value) => {
+          const parsed = parseProviderOrder(value);
+          if (parsed === undefined) {
+            if (value.trim() === '') return '';
+            throw new z.ValidationError(`invalid provider order: ${spec.key}`, { path: [] });
+          }
+          return parsed.join(',');
+        })
+        .default(fallback.join(','));
+    }
     case 'failure-classes':
       return z.array(z.union(spec.values)).default([...settingDefault(spec)]);
     case 'string': {

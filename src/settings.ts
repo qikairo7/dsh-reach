@@ -134,17 +134,21 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 export { SETTINGS_SPEC };
 
-export function parseOrder(value: unknown, fallback: readonly string[]): string[] {
+export function parseProviderOrder(value: unknown): string[] | undefined {
   const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\s]+/u) : undefined;
-  if (raw === undefined) return [...fallback];
+  if (raw === undefined) return undefined;
   const names: string[] = [];
   for (const item of raw) {
-    if (typeof item !== 'string') return [...fallback];
+    if (typeof item !== 'string') return undefined;
     const name = item.trim().toLowerCase();
     if (name.length > 0) names.push(name);
   }
-  if (names.length === 0 || names.some((name) => !isProviderId(name))) return [...fallback];
+  if (names.length === 0 || names.some((name) => !isProviderId(name))) return undefined;
   return [...new Set(names)];
+}
+
+export function parseOrder(value: unknown, fallback: readonly string[]): string[] {
+  return parseProviderOrder(value) ?? [...fallback];
 }
 
 export function parseFailureClasses(value: unknown, fallback: readonly string[]): readonly string[] {
