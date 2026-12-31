@@ -102,3 +102,16 @@ pnpm e2e
 | `dsh-verify-gardener` | 验证园艺与复利审计：识别 YAML/字符串 grep 镜像断言、标签膨胀、pin 与红线影响、漏检台账闭环完整性       | 每次精简测试、调整标签或复盘漏检时               |
 
 调用纪律：它们只读仓库代码、只在系统临时目录写探针脚本、禁止读取凭据或向真实付费端点发请求、必须核对 `report.json` 的执行数与断言失败信息、完成后清理自己的临时子进程。它们的产出是带复现证据的候选缺陷或精简建议，是否采纳、是否触碰 pin 与红线文件由主会话核对后决定。
+
+## 补充：按实际 Key 分段、原生超时与真实模型 QA（第二轮交付）
+
+- 多 Key 缓存分段（经三轮独立复核收敛）：缓存写入键严格取本次实际成功回答请求的 Key 的 SHA-256 指纹与槽位（通过请求级 AsyncLocalStorage 追踪器在 `keyring.invoke` 成功点记录，不用事后重算的首选 Key），避免慢请求期间冷却到期导致把 Key B 回答写进 Key A 的键。读取时以“当前经与 `invoke` 相同的 `beforeKey` 预检过滤后的首选 Key 指纹”判断已写入的候选条目是否由当前可用 Key 产生（仅在指纹仍属于当前候选时命中），inflight 并发合并键也始终携带当前 Key 指纹，不回退到无 Key 维度的公共键。预检只读检查账户守卫冷却状态（通过符号属性暴露非变更检查器），不清空 quota 探测缓存。
+- 超时信号根因修复：核对 pin 测试 `tests/quality-supplement-breaker.e2e.ts` 后确认，调用方主动传入的超时/取消信号按 AEL 契约豁免封锁（不应视为内部超时）；真正遗漏的是插件自身请求层的 `timeoutController` 超时信号未登记为内部截止，且 `safeCredentialError` 将超时脱敏成普通 `WEB_PROVIDER_ERROR` 并丢弃 cause，导致 `isIndeterminateOutcome` 认不出超时。现已通过 `registerInternalDeadline` 登记内部超时源、并在 `safeCredentialError` 中保留 `WEB_FETCH_TIMEOUT` 脱敏分类，同时用测试锁死“内部超时封锁、调用方超时豁免”双向边界。
+- `sharedCooldowns` 定性更正：核对 AEL `invariant.credential_cooldown`（成功不能清除请求开始后记录的失败）与 pin 测试后确认，“先前在途请求的成功不清除其后记录的共享 429 冷却”是刻意安全契约而非缺陷；本次新增了双实例时序测试把该契约与“过期冷却标记不阻塞恢复”同时锁死。
+- 真实模型 QA：调用真实模型端点执行仓库 `scripts/eval-llm.ts`（8/8 场景通过）与自建 6 个真实插件驱动场景（模型真实出网，工具上游 HTTP 全部本地 mock）。QA 暴露出带 `#fragment` 的文档 URL 在云端回退时报错文案不可操作，模型反复重试换源；在保留“绝不向云端发送 fragment”的 pin 安全契约前提下，补充了明确的可操作建议文案。
+- 详见 `docs/verification-misses.json` 新增台账条目，台账测试会自动校验所有引用文件与 `test(...)` 标题存在。
+
+### 真实模型评测运行记录
+
+- 原生 `scripts/eval-llm.ts`：经本地 magpie 网关调用 `maas-api-antdigital/deepseek-v4.1-flash-1214`（与 CI `eval-llm.yml` 同模型族），8/8 场景通过（阈值 0.75）；Token 输入 15,292、输出 3,699，合计 18,991（报告由 `config/evaluation-metadata.ts` 自动脱敏，不含本机路径与密钥）。
+- 真实插件探索式 QA：6 个真实模型驱动的场景直接调用 `apply()` 注册出的 `auto` 搜索与抓取 provider（模型走真实端点，上游搜索/抓取 HTTP 全部在本地 mock，禁止真实抓取第三方站点），合计输入 25,179、输出 3,679 tokens。该轮发现并修复了带 `#fragment` 文档 URL 回退云端时报错文案不可操作导致模型盲目重试的问题，并在后续回归中通过 pin 安全测试验证边界未放松。

@@ -124,5 +124,68 @@
     "mechanism": "全量文件列表预算与精确行/标题参数预算解耦（全量文件列表 16000 字节，仍低于 CreateProcessW 32767 字符上限）并保留超长文件数明确报错测试",
     "verifierFile": "tests/e2e-selection.e2e.ts",
     "testTitle": "平台命令长度超限时明确报错且不启动执行阶段，其他平台继续运行"
+  },
+  {
+    "id": "miss-2026-multipool-cache-sharing",
+    "source": "探索式 QA 探针（Key A 冷却后切换 Key B 复现零出站命中 A 缓存）",
+    "miss": "搜索与抓取路由的缓存命名空间只包含整池 Key 的哈希拼接，Key A 进入 429 冷却后实际回答已切到 Key B，但同一查询仍零出站命中 Key A 留下的结果",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口多 Key 冷却切换缓存分段测试（搜索与云端抓取双覆盖）+ 缓存键同时绑定凭据池快照与实际回答 Key 的 SHA-256 指纹",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "多 Key 切换后缓存只按实际回答的 Key 分段，Key B 不读 Key A 的缓存回答"
+  },
+  {
+    "id": "miss-2026-fetch-pool-cache-sharing",
+    "source": "按批注“实际使用”排查云端抓取缓存路径",
+    "miss": "云端抓取缓存同样按整池 Key 哈希分段，Key A 抓取缓存的结果在切换到 Key B 后被直接复用",
+    "category": "手写样例未覆盖等价类与组合",
+    "mechanism": "公开入口 fetch 缓存跨 Key 冷却切换隔离测试 + writeFetchCache 按实际成功回答 Key 指纹写键",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "云端抓取缓存按实际使用的 Key 分段，Key A 冷却切到 Key B 后不返回 Key A 缓存正文"
+  },
+  {
+    "id": "miss-2026-native-timeout-as-cancel",
+    "source": "残余风险复核（TinyFish 直连未走外层包装的内部 HTTP 超时）",
+    "miss": "TinyFish 自身 HTTP 请求超时（timeoutController）未登记为内部截止信号，且 safeCredentialError 把超时错误的 message 重写为通用失败文案并丢弃 cause，使 freeBudget.isIndeterminateOutcome 无法识别超时，导致内部超时不触发五分钟封锁",
+    "category": "组合路径缺失",
+    "mechanism": "requestJSON 与直连 HTTP 超时信号通过 registerInternalDeadline 登记内部截止源 + safeCredentialError 将超时脱敏为 code=WEB_FETCH_TIMEOUT（保留超时语义不泄露地址或密钥）+ 对照测试验证内部超时仍封锁、调用方传入的超时/取消信号按 pin 契约豁免封锁",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "TinyFish 自身内部请求超时在未包装信号路径下仍封锁五分钟，调用方传入的超时信号豁免封锁"
+  },
+  {
+    "id": "miss-2026-shared-cooldown-trust-boundary",
+    "source": "残余风险复核与 AEL 不变量交叉核对",
+    "miss": "上轮口头报告将 sharedCooldowns 对请求开始后新 429 的保留误判为缺陷，核对 AEL credential_cooldown 与 pin 测试后确认这是刻意契约；真实缺口是该契约只有单进程内存测试，缺少跨实例迟到成功与过期恢复双向锁死测试",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "公开入口双实例共享冷却状态测试（旧成功不清新冷却 + 冷却到期不阻塞恢复）防止未来误改，并在文档中更正定性",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "跨进程共享冷却不会被早于失败开始的迟到成功清除，过期冷却标记也不阻塞恢复后搜索"
+  },
+  {
+    "id": "miss-2026-fragment-unactionable-error",
+    "source": "已授权真实模型探索式 QA（6 个真实插件调用场景）",
+    "miss": "带 #锚点的文档 URL 在直连不可用时回退云端被安全策略拒绝，但报错文案只写 contains user information or a fragment，真实模型无法判断应去掉片段，反复换源重试最多 10 次",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "云策略保留拒绝行为（pin 安全契约不变），单独为 fragment 分支提供明确去除片段指引 + 公开入口文案与非泄漏测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "带锚点的 URL 被云端拒绝时给出可操作的去除片段提示，带用户信息或签名参数的 URL 仍严格拒绝"
+  },
+  {
+    "id": "miss-2026-guard-inspect-divergence",
+    "source": "独立复核代理风险 C 审计（短 Retry-After 后账户守卫仍冷却）",
+    "miss": "早期缓存分段版本的 inspect 只看 keyring 的 restingUntil 而忽略 accountGuard 的 5 分钟冷却，导致 Rest 2 秒到期后预测首选为 Key A 而实际用 Key B 回答",
+    "category": "测试与实现同源假设",
+    "mechanism": "inspect 走真实 beforeKey 预检并通过非变更 peek 检查账户守卫冷却 + 短 Retry-After 与长账户冷却分离回归测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "短 Retry-After 过后账户守卫冷却仍在时不误把 Key A 的缓存交给由 Key B 执行的请求"
+  },
+  {
+    "id": "miss-2026-late-write-recompute",
+    "source": "独立复核代理风险 B 审计（慢请求期间冷却到期并发交错）",
+    "miss": "早期版本在 load 完成后重新计算首选 Key 作为写键，若慢请求期间 Key A 冷却恰好到期，会把正在由 Key B 执行的回答写入 Key A 的缓存键",
+    "category": "时序只测单向与顺序执行",
+    "mechanism": "写键改用请求级 ALS 追踪器记录的实际回答 Key 指纹 + 假时钟慢请求在途跨冷却到期边界测试",
+    "verifierFile": "tests/credential-cache-and-timeout.e2e.ts",
+    "testTitle": "慢请求返回前另一 Key 冷却到期恢复时，缓存写键仍归属实际回答该请求的 Key"
   }
 ]
