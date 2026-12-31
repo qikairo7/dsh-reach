@@ -183,7 +183,9 @@ if (import.meta.main) {
   try {
     process.exitCode = main();
   } catch (error) {
-    console.log(`反向验证中止：${error instanceof Error ? error.message : String(error)}；未改动源码文件，请按上述提示修正参数。`);
+    console.log(
+      `反向验证中止：${error instanceof Error ? error.message : String(error)}；请用 git status / git diff 核对工作树文件后重试。`,
+    );
     process.exitCode = 2;
   }
 }

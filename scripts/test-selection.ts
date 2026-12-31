@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { globSync, mkdirSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 interface SelectionPlan {
@@ -70,11 +70,8 @@ function buildSelectionPlan(changedFiles: readonly string[], availableTests: rea
   const directTests = files.filter((file) => /^tests\/[^/]+\.e2e\.ts$/u.test(file) && allTests.has(file));
   const nonTestFiles = files.filter((file) => !directTests.includes(file));
   const globalFallback =
-    nonTestFiles.some((file) =>
-      /^(?:scripts\/|config\/|\.github\/|\.githooks\/|\.ael\/|package\.json$|pnpm-lock\.yaml$|e2e\.config\.ts$|tsconfig[^/]*\.json$|AGENTS\.md$|REVIEW\.md$|docs\/[^/]+\.(?:json|ts)$)/u.test(
-        file,
-      ),
-    ) || nonTestFiles.some((file) => /^tests\//u.test(file) && !directTests.includes(file));
+    nonTestFiles.some((file) => !file.startsWith('src/')) ||
+    nonTestFiles.some((file) => /^tests\//u.test(file) && !directTests.includes(file));
   if (globalFallback) {
     return {
       kind: 'full',
@@ -124,7 +121,7 @@ function buildSelectionPlan(changedFiles: readonly string[], availableTests: rea
   }
   for (const candidate of CORE_SMOKE_FILES) if (allTests.has(candidate)) related.add(candidate);
   const selected = [...related].sort();
-  if (selected.length === 0) {
+  if (selected.length === 0 || (sourceFiles.length === 0 && directTests.length === 0)) {
     return {
       kind: 'full',
       reason: '未找到与该改动目录对应的测试文件，安全回退全量验收',
@@ -148,22 +145,56 @@ function buildSelectionPlan(changedFiles: readonly string[], availableTests: rea
   };
 }
 
-function buildCommands(plan: SelectionPlan): string[][] {
+function resolveTargetsByFile(files: readonly string[], cwd: string): Map<string, Set<string>> {
+  const byTarget = new Map<string, Set<string>>([
+    ['logic', new Set()],
+    ['desktop', new Set()],
+  ]);
+  if (files.length === 0) return byTarget;
+  const cliPackage = JSON.parse(readFileSync(join(cwd, 'node_modules/e2e/package.json'), 'utf8')) as { bin: string | { e2e: string } };
+  const binRel = typeof cliPackage.bin === 'string' ? cliPackage.bin : cliPackage.bin.e2e;
+  const cliBin = join(cwd, 'node_modules/e2e', binRel);
+  const listed = spawnSync(process.execPath, [cliBin, 'list', '--reporter', 'json', ...files], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  if (listed.status !== 0) throw new Error(`e2e list 预检失败：${(listed.stderr ?? '').slice(0, 200)}`);
+  const pairs =
+    (JSON.parse(listed.stdout) as { pairs?: Array<{ kind?: string; disposition?: string; file?: string; target?: string }> }).pairs ?? [];
+  for (const pair of pairs) {
+    if (pair.kind !== 'test' || (pair.disposition !== 'run' && pair.disposition !== undefined) || !pair.file || !pair.target) continue;
+    byTarget.get(pair.target)?.add(normalize(pair.file));
+  }
+  return byTarget;
+}
+
+function buildCommands(plan: SelectionPlan, cwd: string): string[][] {
   if (plan.fullGate) return [['scripts/e2e-run.ts', '--output', '.e2e/test-selection/e2e-run']];
   const commands: string[][] = plan.commands.map((command) => [...command]);
   if (plan.kind === 'desktop') {
-    const desktop = intersectExisting(DESKTOP_TEST_FILES, new Set(globSync('tests/**/*.e2e.ts')));
+    const byTarget = resolveTargetsByFile(plan.testFiles, cwd);
+    const desktop = [...(byTarget.get('desktop') ?? new Set<string>())].sort();
+    const logic = [...(byTarget.get('logic') ?? new Set<string>())].sort();
     if (desktop.length > 0)
       commands.push(['scripts/e2e-run.ts', '--target', 'desktop', '--fast', '--output', '.e2e/test-selection/e2e-desktop', ...desktop]);
-    const logic = plan.testFiles.filter((file) => !desktop.includes(file));
     if (logic.length > 0)
       commands.push(['scripts/e2e-run.ts', '--target', 'logic', '--fast', '--output', '.e2e/test-selection/e2e-logic', ...logic]);
     return commands;
   }
-  const args = ['scripts/e2e-run.ts', '--target', plan.targets[0] ?? 'logic', '--fast', '--output', '.e2e/test-selection/e2e-run'];
-  if (plan.extraTags.length > 0) args.push('--tag', plan.extraTags.join(','));
-  args.push(...plan.testFiles);
-  commands.push(args);
+  const byTarget = resolveTargetsByFile(plan.testFiles, cwd);
+  for (const target of ['logic', 'desktop'] as const) {
+    const group = [...(byTarget.get(target) ?? new Set<string>())].sort();
+    if (group.length === 0) continue;
+    const args = ['scripts/e2e-run.ts', '--target', target, '--fast', '--output', `.e2e/test-selection/e2e-${target}`];
+    if (plan.extraTags.length > 0 && target === 'logic') args.push('--tag', plan.extraTags.join(','));
+    args.push(...group);
+    commands.push(args);
+  }
+  if (commands.length === plan.commands.length) {
+    return [['scripts/e2e-run.ts', '--output', '.e2e/test-selection/e2e-run']];
+  }
   return commands;
 }
 
@@ -180,12 +211,22 @@ function changedFromGit(base: string): string[] {
 }
 
 function runPlan(): void {
-  const explicitFiles = process.argv.slice(2).filter((arg) => !arg.startsWith('--') && arg !== argValue('--base'));
+  const explicitFiles: string[] = [];
+  for (let index = 2; index < process.argv.length; index += 1) {
+    const token = process.argv[index] ?? '';
+    if (token === '--base') {
+      index += 1;
+      continue;
+    }
+    if (token.startsWith('--')) continue;
+    explicitFiles.push(token);
+  }
   const base = argValue('--base') ?? 'origin/main';
   const files = explicitFiles.length > 0 ? explicitFiles.map(normalize) : changedFromGit(base);
   const available = globSync('tests/**/*.e2e.ts').map(normalize);
   const plan = buildSelectionPlan(files, available);
-  const commands = buildCommands(plan);
+  const cwd = process.cwd();
+  const commands = buildCommands(plan, cwd);
   const reportDir = process.env.DSH_TEST_SELECTION_DIR?.trim() || join('.e2e', 'test-selection');
   mkdirSync(reportDir, { recursive: true });
   const planPath = join(reportDir, 'plan.json');

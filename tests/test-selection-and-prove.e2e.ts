@@ -99,6 +99,18 @@ test.describe('按改动目录选测试 CLI', { platforms: ['node'], tags: ['smo
         JSON.stringify(providerPlan.testFiles),
       );
       assert.ok(providerPlan.testFiles.length > 0);
+      for (const unexpected of [['pnpm-workspace.yaml'], ['.node-version'], ['package-lock.json'], ['notes.txt']]) {
+        const fallback = runCli(selectionScript, sourceRoot, unexpected, { DSH_TEST_SELECTION_DIR: selectionOut });
+        assert.equal(fallback.status, 0, fallback.stderr);
+        const plan = JSON.parse(readFileSync(join(selectionOut, 'plan.json'), 'utf8')) as { kind: string; fullGate: boolean };
+        assert.equal(plan.fullGate, true, 'expected full fallback for ' + unexpected.join(','));
+      }
+      const desktopOnly = runCli(selectionScript, sourceRoot, ['tests/settings.e2e.ts'], { DSH_TEST_SELECTION_DIR: selectionOut });
+      assert.equal(desktopOnly.status, 0, desktopOnly.stderr);
+      const desktopPlan = JSON.parse(readFileSync(join(selectionOut, 'plan.json'), 'utf8')) as { commands: string[][] };
+      const desktopCmd = desktopPlan.commands.find((cmd) => cmd.includes('--target') && cmd[cmd.indexOf('--target') + 1] === 'desktop');
+      assert.ok(desktopCmd !== undefined, JSON.stringify(desktopPlan.commands));
+      assert.ok(desktopCmd.includes('tests/settings.e2e.ts'), JSON.stringify(desktopCmd));
     } finally {
       rmSync(selectionOut, { recursive: true, force: true });
     }
@@ -108,6 +120,13 @@ test.describe('按改动目录选测试 CLI', { platforms: ['node'], tags: ['smo
     const fixture = makeFixtureRepo();
     try {
       copyFileSync(selectionScript, join(fixture.root, 'scripts/test-selection.ts'));
+      const e2ePkg = join(fixture.root, 'node_modules/e2e');
+      mkdirSync(e2ePkg, { recursive: true });
+      writeFileSync(join(e2ePkg, 'package.json'), JSON.stringify({ bin: { e2e: 'bin.js' } }));
+      writeFileSync(
+        join(e2ePkg, 'bin.js'),
+        `import { writeFileSync } from 'node:fs'; console.log(JSON.stringify({ pairs: process.argv.slice(2).filter(a => a.startsWith('tests/')).map(f => ({ kind: 'test', disposition: 'run', file: f, target: f.includes('settings') ? 'desktop' : 'logic', titlePath: [f] })) }));`,
+      );
       const runOut = join(fixture.root, '.e2e/custom-selection');
       const executed = runCli(join(fixture.root, 'scripts/test-selection.ts'), fixture.root, ['--run', 'tests/calc.e2e.ts'], {
         DSH_TEST_SELECTION_DIR: runOut,

@@ -187,7 +187,7 @@
           "content_hash": "7e94ba3b4602614de2a49f48d247e22a6fefe668185b2b6e4e852aa98cda91eb"
         },
         "tests/local-verification.e2e.ts": {
-          "content_hash": "1b6a6a725c621978eaa7902c3339190828be63f524d2e781541d12cca3685813"
+          "content_hash": "9a20347d3bbcc2243266a42735afbb5d4907a1301fdd36a442540c1ac2bb2540"
         },
         "tests/verification-cancellation.e2e.ts": {
           "content_hash": "8b849a27406a291dda1621f60bf05553e47abca7817c89cefb3d3097301ec7f1"

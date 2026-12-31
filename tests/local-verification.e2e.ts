@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
@@ -340,6 +340,7 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
       for (const event of timeout.events.filter((item) => item.event === 'start')) expect(alive(event.pid)).toBe(false);
       if (process.platform !== 'win32') {
         rmSync(state, { force: true });
+        const signalLogDir = join(stateDirectory, 'sigterm-report');
         const child = spawn(node, [verifier, 'local', 'types=check:types', 'models=check:tla'], {
           cwd: dir,
           windowsHide: true,
@@ -352,6 +353,7 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
             LOCALAPPDATA: process.env.LOCALAPPDATA,
             APPDATA: process.env.APPDATA,
             npm_execpath: pnpm,
+            DSH_VERIFICATION_LOG_DIR: signalLogDir,
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -367,14 +369,10 @@ test.describe('本地验证调度', { platforms: ['node'], tags: ['smoke'] }, ()
         child.kill('SIGTERM');
         const [code] = await once(child, 'close');
         expect(code).toBe(143);
-        const reportDirs = readdirSync(stateDirectory);
-        const candidate = reportDirs
-          .map((entry) => join(stateDirectory, entry, 'report.txt'))
-          .filter((entry) => existsSync(entry))
-          .at(-1);
-        const raw = candidate !== undefined ? readFileSync(candidate, 'utf8') : '';
+        const reportPath = join(signalLogDir, 'report.txt');
+        const raw = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : '';
         const line = raw.startsWith('verification-local-v1 ') ? raw.trim() : '';
-        expect(line, `stdout=${stdout} reportDir=${reportDirs.join(',')}`).not.toBe('');
+        expect(line, `stdout=${stdout}`).not.toBe('');
         const report = JSON.parse(line.slice('verification-local-v1 '.length)) as Report;
         expect(report.checks.map((item) => item.outcome)).toEqual(['cancelled', 'cancelled']);
         expect(report.changed).toBe(false);
