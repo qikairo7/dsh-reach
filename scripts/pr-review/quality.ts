@@ -61,7 +61,7 @@ export function inspect(base: string, head: string) {
   };
   const patches: string[] = [];
   for (const { path, previous, status } of files) {
-    if (!/^(?:src|tests|scripts|config)\/.*\.tsx?$/u.test(path)) continue;
+    if (!['src/', 'tests/', 'scripts/', 'config/'].some((prefix) => path.startsWith(prefix)) || !/\.tsx?$/u.test(path)) continue;
     if (!/^[\w./-]+$/u.test(path)) throw new Error('Unsupported TypeScript path. Manual review required.');
     const removed = status === 'D';
     const source = removed ? '' : head ? git('show', `${head}:${path}`) : readFileSync(path, 'utf8');

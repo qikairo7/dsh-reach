@@ -60,6 +60,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
       evidence: ['quota.ts:1 renamed without changing behavior', 'other.ts:1 preserves count'],
       missing: [],
       findings: [],
+      suggestions: [],
       unread: [],
     }));
     const encode = (changes: object = {}, key = privateKey) => {
@@ -68,6 +69,8 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
     };
     const good = encode();
     expect(JSON.parse(cli('verify', good)).revision).toEqual(revision);
+    const withSuggestion = encode({ reports: [...reports.slice(0, 2), { ...reports[2], suggestions: ['minor suggestion'] }] });
+    expect(JSON.parse(cli('verify', withSuggestion)).revision).toEqual(revision);
     expectThrows(() => cli('verify', JSON.stringify({ revision, reports })), 'Untrusted reviewer');
     expectThrows(() => cli('verify', encode({}, generateKeyPairSync('ed25519').privateKey)), 'Untrusted reviewer');
     for (const change of [
@@ -88,6 +91,7 @@ test('独立审查命令绑定双侧路径、版本、角色和证据，拒绝�
       { evidence: ['quota.ts:1 original', 'other.ts:999999 nonexistent'] },
       { evidence: ['quota.ts:1 old version only'] },
       { findings: ['regression'] },
+      { suggestions: ['1', '2', '3', '4'] },
     ]) {
       expectThrows(() => cli('verify', encode({ reports: [...reports.slice(0, 2), { ...reports[2], ...change }] })), 'INCOMPLETE');
     }
