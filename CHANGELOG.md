@@ -37,6 +37,8 @@
 
 ### 搜索与抓取
 
+- 修复 X 登录态只认 `DSH_REACH_X_COOKIE` 不认常见 `X_COOKIE` 环境变量、登录页数据脚本流解析漏掉无引号属性或多包嵌套结构的问题，并新增 X 服务可选 `xProxyUrl`（HTTPS CONNECT 隧道加端到端 TLS 校验，仅限 `x.com` 与 `api.fxtwitter.com` 白名单域名，隧道内固定 HTTP/1.1 ALPN），供 `x.com` 登录态与 FxEmbed 读取使用。
+
 - 改进 X 检索、长文阅读和多来源结果排序，继续使用 `web_search` 和 `web_fetch`。
 - 可选来源在首次使用时加载。单个来源加载失败时，其他可用来源仍能处理搜索请求，后续调用可重试加载。
 
