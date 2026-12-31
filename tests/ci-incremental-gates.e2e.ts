@@ -98,6 +98,7 @@ test.describe('平时 CI 只跑真实增量与发版前全量', { platforms: ['n
     expect(planRun).toContain('FULL_INPUT');
     expect(planRun).not.toContain('HAS_ALL_TESTS');
     expect(planRun.indexOf('plan=full')).toBeGreaterThan(planRun.indexOf('FULL_INPUT'));
+    expect(planRun).toContain('EVENT_NAME" = pull_request');
 
     const decision = JSON.parse(
       execFileSync(process.execPath, [join(ROOT, 'scripts/green-zone.ts')], {

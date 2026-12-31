@@ -102,7 +102,15 @@ jobs:
               desktop=false
               ;;
             incremental) desktop=false ;;
-            full) desktop=true ;;
+            full)
+              if [ "$EVENT_NAME" = pull_request ]; then
+                echo "PR uses incremental E2E; full E2E is reserved for release preflight."
+                plan=incremental
+                desktop=false
+              else
+                desktop=true
+              fi
+              ;;
             *) exit 1 ;;
           esac
           if [ "$PART" -gt "$DESKTOP_PARTS" ]; then desktop=false; fi

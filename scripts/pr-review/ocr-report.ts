@@ -56,10 +56,18 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
   )
     throw new Error('Unexpected OCR version, model or revision');
   usage(summary?.input_tokens, summary?.output_tokens);
-  const coverage = manifest.coverage ?? {};
-  const excluded = Array.isArray(coverage.excluded) ? coverage.excluded : [];
+  type CoverageItem = { path?: unknown; exclude_reason?: unknown };
+  const coverage = (manifest?.coverage ?? {}) as {
+    excluded?: CoverageItem[];
+    selected?: CoverageItem[];
+    completed?: CoverageItem[];
+    failed?: unknown[];
+    waived?: unknown[];
+    reused?: unknown[];
+  };
+  const excluded: CoverageItem[] = Array.isArray(coverage.excluded) ? coverage.excluded : [];
   const onlyDeletedExclusions = excluded.every((item) => item?.exclude_reason === 'deleted');
-  const excludedPaths = new Set(excluded.filter((item) => item?.exclude_reason === 'deleted').map((item) => item.path));
+  const excludedPaths = new Set(excluded.map((item) => String(item?.path ?? '')));
   const expectedReviewed = rev.paths.filter((path) => !excludedPaths.has(path)).sort();
   const selectedPaths = Array.isArray(coverage.selected) ? coverage.selected.map((item) => item?.path).sort() : [];
   const completedPaths = Array.isArray(coverage.completed) ? coverage.completed.map((item) => item?.path).sort() : [];
@@ -69,7 +77,8 @@ export function officialReview(rev: Revision, usage: (input: unknown, output: un
     onlyDeletedExclusions &&
     selectedPaths.length === 0 &&
     completedPaths.length === 0 &&
-    (summary?.files_reviewed ?? 0) === 0 &&
+    Number(summary?.files_reviewed ?? -1) === 0 &&
+    rev.paths.length > 0 &&
     rev.paths.every((path) => excludedPaths.has(path));
   if (summary?.budget_exceeded !== undefined && summary?.budget_exceeded !== false) throw new Error('Incomplete OCR coverage');
   if (
