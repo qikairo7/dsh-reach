@@ -311,12 +311,12 @@ test('内部截止时间在凭据解析期间到期时不把未派发补充计�
   let delayTavily = true;
   try {
     const search = registerSearch(
-      { breakerFailureThreshold: 1, breakerCooldownMs: 600_000, requestTimeoutMs: 80 },
+      { breakerFailureThreshold: 1, breakerCooldownMs: 600_000, requestTimeoutMs: 100 },
       [],
       async (reference) => {
         if (reference === 'DSH_E2E_QUALITY_TAVILY_KEY') {
           tavilyCalls += 1;
-          if (delayTavily && tavilyCalls > 2) await new Promise((resolve) => setTimeout(resolve, 300));
+          if (delayTavily && tavilyCalls > 2) await new Promise((resolve) => setTimeout(resolve, 1_000));
           return { value: 'fixture-tavily-key' };
         }
         if (reference === 'DSH_E2E_QUALITY_EXA_KEY') return { value: 'fixture-exa-key' };
@@ -324,6 +324,7 @@ test('内部截止时间在凭据解析期间到期时不把未派发补充计�
       },
     );
     await search.search({ query: 'TypeScript official documentation first', maxResults: 2 }).catch(() => undefined);
+    assert.equal(network.requests.filter((request) => request.provider === 'tavily').length, 0);
     delayTavily = false;
     const result = await search.search({ query: 'TypeScript official documentation second', maxResults: 2 });
     assert.ok(
