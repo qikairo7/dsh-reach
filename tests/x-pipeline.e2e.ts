@@ -264,6 +264,43 @@ test.describe('X 接入统一搜索与抓取管道', { platforms: ['node'], tags
     );
   });
 
+  test('显式指定不含 x 的抓取来源顺序时不劫持请求，显式包含 x 时优先走 x 来源', async () => {
+    await withPublicToolRuntime(
+      {
+        pluginConfig: { fxEmbedEnabled: true, httpEnabled: true, fetchOrder: 'http' },
+        fixtures: [
+          {
+            url: postUrl,
+            body: '<html><body><main><p>Explicit ordinary direct page response content that is longer than the minimum extraction threshold for verification.</p></main></body></html>',
+          },
+        ],
+      },
+      async ({ execute, runtime }) => {
+        const direct = await execute('web_fetch', { url: postUrl });
+        assert.match(direct, /Explicit ordinary direct page response content/u, direct);
+        assert.deepEqual(
+          runtime.outbound.map((entry) => entry.target),
+          [postUrl],
+        );
+      },
+    );
+
+    await withPublicToolRuntime(
+      {
+        pluginConfig: { fxEmbedEnabled: true, httpEnabled: true, fetchOrder: 'x,http' },
+        fixtures: [{ url: fxEndpoint, body: fxBody }],
+      },
+      async ({ execute, runtime }) => {
+        const autoExplicit = await execute('web_fetch', { url: postUrl });
+        assert.match(autoExplicit, /Public fallback body from FxEmbed/u, autoExplicit);
+        assert.deepEqual(
+          runtime.outbound.map((entry) => entry.target),
+          [fxEndpoint],
+        );
+      },
+    );
+  });
+
   test('开启登录态时 site:x.com 走 x 搜索来源，未开启登录态时仍走普通搜索引擎做站点过滤', async () => {
     process.env.DSH_REACH_X_COOKIE = 'auth_token=secret-token; ct0=csrf';
     try {

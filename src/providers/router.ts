@@ -81,11 +81,9 @@ export class AutoFetchProvider {
     return [...direct, ...cloud];
   }
 
-  private effectiveOrder(order: readonly string[] | undefined, settings: RouterSettings, url?: string): string[] {
+  private effectiveOrder(order: readonly string[] | undefined, settings: RouterSettings): string[] {
     const base = order === undefined ? this.defaultOrder(settings) : activeFetchOrder(order, settings);
-    const filtered = base.filter((name) => providerCapabilityEnabled(settings, name, 'fetch'));
-    if (url === undefined || !isXUrl(url) || !xSpecialistEnabled(settings)) return filtered;
-    return ['x', ...filtered.filter((name) => name !== 'x')];
+    return base.filter((name) => name !== 'x' && providerCapabilityEnabled(settings, name, 'fetch'));
   }
 
   available(): boolean {
@@ -237,11 +235,23 @@ export class AutoFetchProvider {
   async fetch(request: RoutedFetchRequest, signal?: AbortSignal, { order }: { order?: string[] } = {}): Promise<WebFetchResult> {
     if (signal?.aborted === true) throw webError('Web fetch aborted', 'WEB_ABORTED', { cause: signal.reason });
     const settings = this.settings();
+    const configuredFetchOrder =
+      normalizeRouteMode(settings.fetchMode) === 'quality'
+        ? [...(settings.cleanExtractProviders ?? []), ...(settings.cleanFetchOrder ?? [])]
+        : (settings.fetchOrder ?? []);
+    const customFetchOrder =
+      configuredFetchOrder.length > 0 &&
+      (normalizeRouteMode(settings.fetchMode) === 'quality'
+        ? settings.qualityExcludedProviders !== undefined || settings.cleanExtractProviders !== undefined
+        : !usesPresetOrder('fetchOrder', configuredFetchOrder));
     const xCandidate =
-      order === undefined && isXUrl(request.url) && xSpecialistEnabled(settings) && providerCapabilityEnabled(settings, 'x', 'fetch');
+      isXUrl(request.url) &&
+      xSpecialistEnabled(settings) &&
+      providerCapabilityEnabled(settings, 'x', 'fetch') &&
+      (order === undefined ? !customFetchOrder || configuredFetchOrder.includes('x') : order.includes('x'));
     const mode = normalizeRouteMode(settings.fetchMode);
     const allowed = new Set(settings.fallbackFailureClasses ?? []);
-    const effectiveOrder = this.effectiveOrder(order, settings, request.url);
+    const effectiveOrder = this.effectiveOrder(order, settings);
     const policy = fetchCachePolicy(settings);
     const cacheAllowed = policy === 'enabled' && !(xCandidate && settings.xSessionEnabled === true);
     if (cacheAllowed && this.fetchCacheEnabled === false) {
