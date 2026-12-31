@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { allowCleanup, allowReviewedMerge, confident } from './merge-policy.ts';
 import { historyPath, reviewPolicy, validateDecision } from './feedback.ts';
 import { parseSync, Visitor, type ESTree } from 'rolldown/utils';
@@ -124,7 +126,7 @@ export function inspect(base: string, head: string) {
       ArrowFunctionExpression: inspectFunction,
       TSNonNullExpression(node) {
         const n = lineAt(node.end - 1);
-        if (added.has(n)) problems.push(`${path}:${n} non-null assertion`);
+        if (added.has(n)) problems.push(`${path}:${n} non-null assertion；改用判空、类型守卫或提前返回，禁止 ! 断言`);
       },
       CatchClause(node) {
         const n = lineAt(node.start);
@@ -138,7 +140,7 @@ export function inspect(base: string, head: string) {
           first.argument.name === node.param.name &&
           added.has(lineAt(first.start))
         )
-          problems.push(`${path}:${lineAt(first.start)} redundant catch and rethrow`);
+          problems.push(`${path}:${lineAt(first.start)} redundant catch and rethrow；删除仅原样重抛的 try/catch，让异常直接向上抛出`);
       },
       CallExpression(node) {
         if (!path.startsWith('tests/') || node.callee.type !== 'MemberExpression') return;
@@ -155,7 +157,7 @@ export function inspect(base: string, head: string) {
         const [expected] = node.arguments;
         const n = lineAt(node.start);
         if (added.has(n) && actual?.type === 'Literal' && expected?.type === 'Literal' && actual.value === expected.value)
-          problems.push(`${path}:${n} tautological assertion`);
+          problems.push(`${path}:${n} tautological assertion；改为断言公开入口的真实返回值、状态或错误`);
       },
     }).visit(parsed.program);
     if (!drop.length) continue;
@@ -182,8 +184,19 @@ async function main() {
   if (mode === 'clean') requireClean(head);
   const { zone, signals, problems, patch } = inspect(base, head);
   console.log(JSON.stringify({ base, head, signals }));
-  for (const problem of problems) console.log(problem);
-  if (problems.length) throw new Error('Incremental quality checks failed.');
+  if (problems.length) {
+    const shown = problems.slice(0, 8);
+    const remaining = problems.length - shown.length;
+    let suffix = '';
+    if (remaining > 0) {
+      const directory = mkdtempSync(join(tmpdir(), 'dsh-quality-'));
+      const detail = join(directory, 'problems.log');
+      writeFileSync(detail, problems.join('\n') + '\n');
+      suffix = `；其余 ${remaining} 项见 ${detail}`;
+    }
+    console.log(shown.join('；') + suffix);
+    throw new Error('Incremental quality checks failed.');
+  }
   const hasHistory = Boolean(git('ls-tree', base, '--', historyPath));
   const history = hasHistory ? JSON.parse(git('show', base + ':' + historyPath)) : [];
   if (mode === 'check') {

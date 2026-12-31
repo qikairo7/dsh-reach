@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test } from 'e2e';
 
 const cli = resolve(import.meta.dirname, '../scripts/pr-review/quality.ts');
@@ -72,12 +72,29 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
     expect(failed.status).toBe(1);
     expect(failed.stdout).toContain('src/renamed.ts:2');
     expect(failed.stdout).toContain('src/renamed.ts:3');
+    expect(failed.stdout).toContain('禁止 ! 断言');
+    expect(failed.stdout).toContain('删除仅原样重抛');
     mkdirSync(join(repo.cwd, 'tests'));
     writeFileSync(join(repo.cwd, 'tests', 'sample.e2e.ts'), 'expect(true).toBe(true);\n');
     repo.git('add', 'tests');
     const result = repo.run('check', repo.commit(), -1);
     expect(result.stdout).toContain('tests/sample.e2e.ts:1');
     expect(JSON.parse(result.stdout.split('\n')[0]).signals.testsAdded).toBe(1);
+  });
+
+  test('大量问题只输出单行摘要并把完整明细写入临时文件', () => {
+    using repo = fixture();
+    const lines = Array.from({ length: 12 }, (_, index) => `export const value${index} = object!.id;`);
+    writeFileSync(join(repo.cwd, 'src', 'many.ts'), lines.join('\n') + '\n');
+    const result = repo.run('check', repo.commit(), -1);
+    expect(result.status).toBe(1);
+    const output = result.stdout.trim().split('\n');
+    expect(output).toHaveLength(2);
+    expect(output[1]).toContain('其余 4 项见 ');
+    const detail = output[1]?.match(/其余 4 项见 (.+)$/u)?.[1];
+    expect(detail).toBeTruthy();
+    expect(existsSync(detail ?? '')).toBe(true);
+    rmSync(dirname(detail ?? ''), { recursive: true, force: true });
   });
 
   test('Jev 低分、非法响应、缺凭据及红线旧路径均不能自动合并', () => {
