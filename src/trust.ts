@@ -56,7 +56,8 @@ function sameOrigin(req: RouteRequest): boolean {
   const origin = req.headers.origin;
   if (typeof origin === 'string' && origin.length > 0) {
     try {
-      return new URL(origin).host === host;
+      const parsed = new URL(origin);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
     } catch {
       return false;
     }
@@ -72,7 +73,8 @@ function sameAuthority(req: RouteRequest): boolean {
   const origin = req.headers.origin;
   if (typeof origin === 'string' && origin.length > 0) {
     try {
-      return new URL(origin).host === host;
+      const parsed = new URL(origin);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
     } catch {
       return false;
     }
@@ -101,7 +103,7 @@ function isOwnerPeer(peer: unknown): boolean {
 }
 
 export function peerTrust(fallback: TrustCheck, peer: unknown): TrustCheck {
-  if (peer === undefined) return fallback;
+  if (peer === undefined || peer === null) return fallback;
   const aborted = (peer as { signal?: { aborted?: unknown } }).signal?.aborted === true;
   if (!isOwnerPeer(peer)) return () => refused(aborted ? 401 : 403);
   return (req) => (sameAuthority(req) ? undefined : refused(403));
@@ -125,7 +127,8 @@ export function trustCheck(webCtx: Context): TrustCheck {
       } catch {
         return refused(503);
       }
-      if (admission?.peer !== undefined && (admission.peer as { signal?: { aborted?: boolean } }).signal?.aborted !== true)
+      const peer = admission?.peer as { principal?: { kind?: unknown }; signal?: { aborted?: boolean } } | undefined;
+      if (peer !== undefined && peer.signal?.aborted !== true && (peer.principal === undefined || peer.principal.kind === 'owner'))
         return undefined;
       return refused(admission?.rejection);
     }

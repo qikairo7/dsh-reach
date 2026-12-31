@@ -33,17 +33,31 @@ export function apply(ctx: PluginCtx): void {
   const t = ctx.locale.bind(NS);
   const Page = (props: Record<string, unknown>) => h(SettingsPage, { ...props, t, ctx });
 
-  const requestAnnotation = async (callId: string): Promise<CallAnnotation | null> => {
+  const validAnnotation = (value: unknown): CallAnnotation | null => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const c = value as Record<string, unknown>;
+    if (c.version !== 1 || (c.capability !== 'search' && c.capability !== 'fetch')) return null;
+    if (c.outcome !== 'succeeded' && c.outcome !== 'empty' && c.outcome !== 'failed') return null;
+    if (typeof c.cached !== 'boolean' || typeof c.fallbacks !== 'number') return null;
+    if (!Array.isArray(c.providers) || !c.providers.every((p) => typeof p === 'string')) return null;
+    for (const k of ['searches', 'fetches', 'sources', 'statusCode']) {
+      const n = c[k];
+      if (n !== undefined && (typeof n !== 'number' || !Number.isFinite(n))) return null;
+    }
+    return c.blocked === undefined || typeof c.blocked === 'boolean' ? (c as unknown as CallAnnotation) : null;
+  };
+
+  const requestAnnotation = async (callId: string, signal: AbortSignal): Promise<CallAnnotation | null> => {
     try {
       const response = await fetch(CALL_ANNOTATION_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ callId }),
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
       });
       if (!response.ok) return null;
-      const payload = (await response.json()) as { annotation?: CallAnnotation | null };
-      return payload.annotation ?? null;
+      const payload = (await response.json()) as { annotation?: unknown } | null;
+      return validAnnotation(payload?.annotation);
     } catch {
       return null;
     }
@@ -57,10 +71,11 @@ export function apply(ctx: PluginCtx): void {
     const [text, setText] = React.useState<string>('');
     React.useEffect(() => {
       let active = true;
+      setText('');
       if (callId === '' || !isTrackedTool) {
-        setText('');
         return undefined;
       }
+      const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let stopped = false;
       const applyResult = (annotation: CallAnnotation | null) => {
@@ -76,7 +91,7 @@ export function apply(ctx: PluginCtx): void {
         if (!active || stopped || index >= delays.length) return;
         timer = setTimeout(() => {
           if (!active || stopped) return;
-          void requestAnnotation(callId).then((annotation) => {
+          void requestAnnotation(callId, controller.signal).then((annotation) => {
             applyResult(annotation);
             schedule(index + 1);
           });
@@ -86,6 +101,7 @@ export function apply(ctx: PluginCtx): void {
       return () => {
         active = false;
         stopped = true;
+        controller.abort();
         if (timer !== undefined) clearTimeout(timer);
       };
     }, [callId, toolName]);

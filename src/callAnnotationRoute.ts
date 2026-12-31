@@ -6,10 +6,15 @@ interface FetchRouteRegistration {
   readonly path: string;
   readonly methods: readonly string[];
   readonly requestBody: 'buffered';
-  readonly fetch: (request: { json(): Promise<unknown>; headers?: { get?(name: string): string | null } }) => Promise<unknown>;
+  readonly fetch: (request: {
+    json(): Promise<unknown>;
+    text?(): Promise<string>;
+    headers?: { get?(name: string): string | null };
+  }) => Promise<unknown>;
 }
 
 const MAX_ANNOTATION_BODY_BYTES = 16_384;
+const UTF8 = new TextEncoder();
 
 interface ConnectionFetchHost {
   readonly fetch?: {
@@ -58,14 +63,30 @@ export function registerCallAnnotationRoute(ctx: Context, tracker: CallAnnotatio
           methods: ['POST'],
           requestBody: 'buffered',
           async fetch(request) {
-            const declared = Number(request.headers?.get?.('content-length') ?? '0');
-            if (Number.isFinite(declared) && declared > MAX_ANNOTATION_BODY_BYTES) {
-              return reply(413, { ok: false, code: 'PAYLOAD_TOO_LARGE' });
+            const rawLength = request.headers?.get?.('content-length');
+            if (rawLength !== undefined && rawLength !== null && rawLength.trim() !== '') {
+              const declared = Number(rawLength);
+              if (!Number.isFinite(declared) || !Number.isInteger(declared) || declared < 0) {
+                return reply(400, { ok: false });
+              }
+              if (declared > MAX_ANNOTATION_BODY_BYTES) {
+                return reply(413, { ok: false, code: 'PAYLOAD_TOO_LARGE' });
+              }
             }
             if (!limit()) return reply(429, { ok: false, code: 'WEB_RATE_LIMITED' });
             try {
-              const payload = (await request.json()) as { callId?: unknown } | null;
-              const callId = typeof payload?.callId === 'string' ? payload.callId : undefined;
+              let payload: unknown;
+              if (typeof request.text === 'function') {
+                const raw = await request.text();
+                if (UTF8.encode(raw).byteLength > MAX_ANNOTATION_BODY_BYTES) {
+                  return reply(413, { ok: false, code: 'PAYLOAD_TOO_LARGE' });
+                }
+                payload = JSON.parse(raw) as unknown;
+              } else {
+                payload = await request.json();
+              }
+              const record = (payload as { callId?: unknown } | null)?.callId;
+              const callId = typeof record === 'string' ? record : undefined;
               return reply(200, { ok: true, annotation: tracker.read(callId) ?? null });
             } catch {
               return reply(400, { ok: false });

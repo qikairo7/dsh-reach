@@ -5,6 +5,7 @@ import { apply, Config, inject, name } from '../src/index.ts';
 
 type FetchHandler = (request: {
   json(): Promise<unknown>;
+  text?(): Promise<string>;
   headers?: { get?(name: string): string | null };
 }) => Promise<{ status: number; text(): Promise<string> }>;
 
@@ -41,11 +42,14 @@ async function startHost(connectionMode: 'authenticated' | 'absent' = 'authentic
   await root.plugin(WebRuntime as never, { searchProvider: 'auto', fetchProvider: 'auto' } as never);
   await root.plugin({ name, Config, inject, apply } as never, {} as never);
   await new Promise((resolve) => setTimeout(resolve, 30));
-  const post = async (path: string, body: unknown, contentLength?: string) => {
+  const post = async (path: string, body: unknown, options?: { contentLength?: string; textBody?: string }) => {
     const handler = routes.get(path);
     if (handler === undefined) throw new Error(`route ${path} was not registered`);
+    const contentLength = options?.contentLength;
+    const textBody = options?.textBody;
     const response = await handler({
       ...(contentLength === undefined ? {} : { headers: { get: (name: string) => (name === 'content-length' ? contentLength : null) } }),
+      ...(textBody === undefined ? {} : { text: async () => textBody }),
       json: async () => {
         if (body === 'INVALID_JSON') throw new SyntaxError('invalid json');
         return body;
@@ -68,10 +72,22 @@ test.describe('工具调用注记（经插件入口挂载验证）', { platforms
         status: 400,
         body: { ok: false },
       });
-      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x' }, '20000')).toEqual({
+      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x' }, { contentLength: '20000' })).toEqual({
         status: 413,
         body: { ok: false, code: 'PAYLOAD_TOO_LARGE' },
       });
+      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x' }, { contentLength: 'invalid' })).toEqual({
+        status: 400,
+        body: { ok: false },
+      });
+      const oversized = JSON.stringify({ callId: 'x', padding: 'a'.repeat(20_000) });
+      expect(await host.post('/api/dsh-reach/call-annotation', { callId: 'x' }, { textBody: oversized })).toEqual({
+        status: 413,
+        body: { ok: false, code: 'PAYLOAD_TOO_LARGE' },
+      });
+      expect(
+        await host.post('/api/dsh-reach/call-annotation', { callId: 'absent' }, { textBody: JSON.stringify({ callId: 'absent' }) }),
+      ).toEqual({ status: 200, body: { ok: true, annotation: null } });
       const missing = await host.post('/api/dsh-reach/call-annotation', { callId: 'absent' });
       expect(missing.status).toBe(200);
       expect(missing.body).toEqual({ ok: true, annotation: null });
@@ -121,6 +137,13 @@ test.describe('工具调用注记（经插件入口挂载验证）', { platforms
       expect(aggregate.status).toBe(200);
       expect(aggregate.body.annotation).toMatchObject({ capability: 'search', outcome: 'succeeded', sources: 2 });
       expect(aggregate.body.annotation).not.toHaveProperty('failed');
+      const invalidExec = { name: 'web_search', callId: 'not a valid id!!' };
+      const passedThrough = await host.root.waterfall('tools/execute' as never, invalidExec as never, async () => searchResult as never);
+      expect(passedThrough).toBe(searchResult);
+      expect((await host.post('/api/dsh-reach/call-annotation', { callId: 'not a valid id!!' })).body).toEqual({
+        ok: true,
+        annotation: null,
+      });
 
       const invalid = await host.post('/api/dsh-reach/call-annotation', { callId: 'not a valid id!!' });
       expect(invalid.body).toEqual({ ok: true, annotation: null });

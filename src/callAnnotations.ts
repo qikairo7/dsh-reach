@@ -89,12 +89,14 @@ export function createCallAnnotationTracker(ctx: Context): CallAnnotationTracker
   if (typeof ctx.on === 'function') {
     ctx.on('tools/execute', (exec, next) => {
       if (exec.name !== 'web_search' && exec.name !== 'web_fetch') return next();
-      const rootCallId = typeof exec.rootCallId === 'string' && exec.rootCallId !== '' ? exec.rootCallId : String(exec.callId);
+      const callId = String(exec.callId);
+      const rootCallId = typeof exec.rootCallId === 'string' && exec.rootCallId !== '' ? exec.rootCallId : callId;
+      if (!CALL_ID.test(callId) || !CALL_ID.test(rootCallId)) return next();
       const frame = {
         state: { capability: exec.name === 'web_search' ? ('search' as const) : ('fetch' as const), providers: [], cacheHits: 0 },
         rootCallId,
       };
-      scopes.set(String(exec.callId), frame);
+      scopes.set(callId, frame);
       evict(scopes);
       return storage.run(frame, next);
     });

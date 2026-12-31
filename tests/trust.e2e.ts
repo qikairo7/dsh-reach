@@ -96,12 +96,15 @@ test.describe('插件管理接口准入控制（经插件入口挂载验证）',
       expect(
         (await host.probe({ host: 'reach.local', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, owner)).status,
       ).toBe(403);
+      expect((await host.probe({ host: 'reach.local', origin: 'ftp://reach.local' }, owner)).status).toBe(403);
       expect(admitCalls).toBe(0);
       const operator = { id: 'op-1', principal: { kind: 'operator' }, signal: new AbortController().signal };
       expect((await host.probe({ host: 'reach.local' }, operator)).status).toBe(403);
       const dead = { id: 'dead', principal: { kind: 'operator' }, signal: { aborted: true } };
       expect((await host.probe({ host: 'reach.local' }, dead)).status).toBe(401);
       expect(admitCalls).toBe(0);
+      expect((await host.probe({ host: 'reach.local', 'sec-fetch-site': 'same-origin' }, null)).status).toBe(503);
+      expect(admitCalls).toBe(1);
     } finally {
       await host.close();
     }
@@ -128,6 +131,16 @@ test.describe('插件管理接口准入控制（经插件入口挂载验证）',
       );
     } finally {
       await noAdmit.close();
+    }
+    const operatorPeer = await startLegacyRouteHost(() => ({
+      peer: { principal: { kind: 'operator' }, signal: new AbortController().signal },
+    }));
+    try {
+      expect(
+        (await operatorPeer.probe({ host: 'reach.local', origin: 'http://reach.local', 'sec-fetch-site': 'same-origin' })).status,
+      ).toBe(503);
+    } finally {
+      await operatorPeer.close();
     }
   });
 });

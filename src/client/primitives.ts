@@ -236,21 +236,6 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
     );
   };
 
-  function TabItem({
-    instance,
-    option,
-    id,
-    className,
-  }: {
-    instance: PrimitiveInstance;
-    option: { value: string; label: string };
-    id: string;
-    className: string;
-  }) {
-    const part = instance.part('tab', { value: option.value });
-    return partBindings(react, part, { id, 'aria-controls': undefined, className }, 'button', option.label);
-  }
-
   const tabControl =
     (className: string): HostPrimitive =>
     (props: HostProps = {}) => {
@@ -258,6 +243,8 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
       const id = typeof props.id === 'string' ? props.id : 'reach-tabs';
       const selected = typeof props.value === 'string' ? props.value : options[0]?.value;
       const onChange = props.onChange as ((value: string) => unknown) | undefined;
+      const disabled = props.disabled === true;
+      const controls = typeof props.controls === 'string' ? props.controls : undefined;
       const instance = useInstance(
         react,
         (uid, init) =>
@@ -270,18 +257,26 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
           } as never) as unknown as PrimitiveInstance,
         { value: selected, onValueChange: onChange },
       );
-      return h(
+      return partBindings(
+        react,
+        instance.part('list', {}),
+        { className, 'aria-label': props.label },
         'div',
-        { className, role: 'tablist', 'aria-label': props.label as string | undefined },
-        ...options.map((option) =>
-          h(TabItem, {
-            key: option.value,
-            instance,
-            option,
-            id: `${id}-${option.value}`,
-            className: className === 'dshws-segmented' ? 'dshws-segment' : 'dshws-tab',
-          }),
-        ),
+        ...options.map((option) => {
+          const part = instance.part('tab', { value: option.value, disabled });
+          return partBindings(
+            react,
+            part,
+            {
+              key: option.value,
+              id: `${id}-${option.value}`,
+              'aria-controls': controls ? `${controls}-${option.value}` : undefined,
+              className: 'dshws-segment',
+            },
+            'button',
+            option.label,
+          );
+        }),
       );
     };
 
@@ -315,10 +310,6 @@ export function createReachPrimitives(react: HostReact): HostPrimitives {
           type: 'text',
           inputMode: props.numeric === true ? 'decimal' : undefined,
           value: text,
-          onChange: (event: { target?: { value?: unknown } }) => {
-            const next = String(event.target?.value ?? '');
-            if (next !== text) onEdit?.(next);
-          },
           disabled,
           'aria-invalid': invalid ? 'true' : undefined,
           'aria-describedby': [invalid ? errorId : undefined, hintId].filter(Boolean).join(' ') || undefined,
