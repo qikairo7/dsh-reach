@@ -90,11 +90,19 @@ test.describe('增量质量审查', { platforms: ['node'], tags: ['smoke', 'gree
     expect(result.status).toBe(1);
     const output = result.stdout.trim().split('\n');
     expect(output).toHaveLength(2);
-    expect(output[1]).toContain('其余 4 项见 ');
-    const detail = output[1]?.match(/其余 4 项见 (.+)$/u)?.[1];
+    expect(output[1]).toContain('src/many.ts:12 non-null assertion');
+    const detail = output[1]?.match(/其余 4 项见 ([^：]+)：/u)?.[1];
     expect(detail).toBeTruthy();
-    expect(existsSync(detail ?? '')).toBe(true);
-    rmSync(dirname(detail ?? ''), { recursive: true, force: true });
+    try {
+      expect(existsSync(detail ?? '')).toBe(true);
+      const details = readFileSync(detail ?? '', 'utf8')
+        .trim()
+        .split('\n');
+      expect(details).toHaveLength(12);
+      expect(details[11]).toContain('禁止 ! 断言');
+    } finally {
+      rmSync(dirname(detail ?? ''), { recursive: true, force: true });
+    }
   });
 
   test('Jev 低分、非法响应、缺凭据及红线旧路径均不能自动合并', () => {

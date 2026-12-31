@@ -186,13 +186,13 @@ async function main() {
   console.log(JSON.stringify({ base, head, signals }));
   if (problems.length) {
     const shown = problems.slice(0, 8);
-    const remaining = problems.length - shown.length;
+    const remaining = problems.slice(shown.length);
     let suffix = '';
-    if (remaining > 0) {
+    if (remaining.length > 0) {
       const directory = mkdtempSync(join(tmpdir(), 'dsh-quality-'));
       const detail = join(directory, 'problems.log');
       writeFileSync(detail, problems.join('\n') + '\n');
-      suffix = `；其余 ${remaining} 项见 ${detail}`;
+      suffix = `；其余 ${remaining.length} 项见 ${detail}：${remaining.map((problem) => problem.split('；', 1)[0]).join('；')}`;
     }
     console.log(shown.join('；') + suffix);
     throw new Error('Incremental quality checks failed.');
