@@ -8,7 +8,12 @@ const plugin = { name, Config, inject, apply };
 interface PromptRegistration {
   readonly name: string;
   readonly order: number;
-  readonly text: string | ((context: { readonly scope?: object }) => string);
+  readonly text:
+    | string
+    | ((context: {
+        readonly scope?: object;
+        readonly toolStep?: { readonly declarations: readonly { readonly name: string }[] };
+      }) => string);
   readonly retirement: string;
 }
 
@@ -19,9 +24,19 @@ interface RegisteredSkill {
   readonly source: string;
 }
 
+interface SkillProvider {
+  readonly name: string;
+  list(options: { scope?: unknown }): Promise<readonly Record<string, unknown>[]>;
+  get(): Promise<Record<string, unknown>>;
+}
+
 interface HostOptions {
   readonly tools?: readonly string[];
+  readonly registrations?: readonly string[];
+  readonly program?: boolean;
+  readonly declarations?: readonly string[];
   readonly skills?: boolean;
+  readonly providerSkills?: boolean;
   readonly providers?: { readonly search?: string; readonly fetch?: string };
 }
 
@@ -29,7 +44,10 @@ async function startHost(options: HostOptions = {}) {
   const root = new Context();
   const sections: PromptRegistration[] = [];
   const registeredSkills: RegisteredSkill[] = [];
+  const providers = new Map<string, SkillProvider>();
+  let invalidations = 0;
   const visibleTools = new Set(options.tools ?? ['web_search', 'web_fetch']);
+  const registrations = new Set(options.registrations ?? ['web_search', 'web_fetch']);
   const scope = { id: 'guidance-agent' };
   await root.plugin(
     {
@@ -44,8 +62,13 @@ async function startHost(options: HostOptions = {}) {
           },
         });
         provide('tools', {
-          get: (tool: string, requestedScope: unknown) =>
-            visibleTools.has(tool) && (requestedScope === undefined || requestedScope === scope) ? { name: tool } : undefined,
+          get: (tool: string, requestedScope: unknown) => {
+            if (requestedScope !== undefined && requestedScope !== scope) return undefined;
+            if (options.program === true) return tool === 'run_code' ? { name: tool } : undefined;
+            return visibleTools.has(tool) ? { name: tool } : undefined;
+          },
+          getRegistration: (tool: string, requestedScope: unknown) =>
+            registrations.has(tool) && (requestedScope === undefined || requestedScope === scope) ? { name: tool } : undefined,
         });
         provide('credentials', { resolve: async () => undefined });
         provide('agents', { list: () => [], on: () => () => undefined });
@@ -55,6 +78,21 @@ async function startHost(options: HostOptions = {}) {
               registeredSkills.push(skill);
               return () => undefined;
             },
+            ...(options.providerSkills === true
+              ? {
+                  registerProvider(create: (control: { invalidate(): void }) => SkillProvider) {
+                    const provider = create({
+                      invalidate: () => {
+                        invalidations++;
+                      },
+                    });
+                    providers.set(provider.name, provider);
+                    return () => {
+                      providers.delete(provider.name);
+                    };
+                  },
+                }
+              : {}),
           });
         }
       },
@@ -73,13 +111,22 @@ async function startHost(options: HostOptions = {}) {
     sections
       .map((section) => ({
         name: section.name,
-        text: typeof section.text === 'string' ? section.text : section.text({ scope: requestedScope }),
+        text:
+          typeof section.text === 'string'
+            ? section.text
+            : section.text({
+                scope: requestedScope,
+                toolStep: { declarations: (options.declarations ?? ['run_code']).map((name) => ({ name })) },
+              }),
       }))
       .filter((section) => section.text.length > 0);
   return {
     root,
+    scope,
     sections,
     registeredSkills,
+    providers,
+    invalidations: () => invalidations,
     render,
     text: () =>
       render()
@@ -155,6 +202,54 @@ test.describe('DSH-Reach 宿主网页研究指引', { platforms: ['node'], tags:
     } finally {
       await withSkills.close();
       await withoutSkills.close();
+    }
+  });
+
+  test('程序调用按步骤声明和可见注册项提供检索、阅读与引用提示', async () => {
+    const host = await startHost({ program: true, tools: [] });
+    try {
+      expect(host.render().map((section) => section.name)).toEqual(['dsh-reach:web-search', 'dsh-reach:web-fetch', 'dsh-reach:citations']);
+      expect(host.text()).toContain('site:github.com');
+    } finally {
+      await host.close();
+    }
+  });
+
+  test('程序未声明、注册项缺失或工具被限制时不提供提示', async () => {
+    const cases = [
+      { options: { program: true, declarations: [] }, expected: [] },
+      { options: { program: true, registrations: [] }, expected: [] },
+      {
+        options: { program: true, registrations: ['web_search'], providers: { fetch: 'http' } },
+        expected: ['dsh-reach:web-search'],
+      },
+    ] as const;
+    for (const { options, expected } of cases) {
+      const host = await startHost(options);
+      try {
+        expect(host.render().map((section) => section.name)).toEqual(expected);
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
+  test('研究 Skill 只在当前作用域存在网页工具时可见，并在工具变化后刷新目录', async () => {
+    const host = await startHost({ skills: true, providerSkills: true, program: true, tools: [] });
+    try {
+      const provider = host.providers.get('dsh-reach');
+      expect(provider).toBeDefined();
+      expect(await provider?.list({ scope: host.scope })).toHaveLength(1);
+      expect(await provider?.list({ scope: { id: 'another-agent' } })).toEqual([]);
+      const skill = await provider?.get();
+      expect(skill?.name).toBe('dsh-reach-web-research');
+      expect(skill?.provider).toBe('dsh-reach');
+      expect(skill?.invocation).toEqual({ modelInvocable: true, userInvocable: true });
+      expect(host.invalidations()).toBe(0);
+      host.root.emit('tools/change' as never);
+      expect(host.invalidations()).toBe(1);
+    } finally {
+      await host.close();
     }
   });
 });

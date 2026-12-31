@@ -4,6 +4,7 @@ type ModelMessage = Record<string, unknown>;
 type ModelRequest = {
   model: string;
   tools: string[];
+  system: string[];
   roles: string[];
   stream: boolean;
 };
@@ -218,6 +219,13 @@ export async function startMockModel(scenarios: readonly MockScenario[] = []): P
           const fn = record(record(entry)?.function);
           return typeof fn?.name === 'string' ? [fn.name] : [];
         }),
+        system: messages
+          .filter((message) => {
+            const role = record(message)?.role;
+            return role === 'system' || role === 'developer';
+          })
+          .map((message) => textOf(message.content))
+          .filter((text) => text.length > 0),
         roles: messages.flatMap((message) => {
           const role = record(message)?.role;
           return typeof role === 'string' ? [role] : [];

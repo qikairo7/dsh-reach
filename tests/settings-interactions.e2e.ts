@@ -481,6 +481,10 @@ dshTest.describe('设置页渲染与保存', () => {
       await expect(save(browser)).toBeDisabled();
       await expect(selected).toHaveAttribute('id', originalMode);
       await expect(field).toHaveValue(originalValue);
+      await browser.locator('#' + originalMode).press('ArrowRight');
+      await expect(selected).not.toHaveAttribute('id', originalMode);
+      await selected.press('ArrowLeft');
+      await expect(selected).toHaveAttribute('id', originalMode);
     }
   });
 });
