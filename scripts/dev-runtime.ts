@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { windowsKillProcessTree } from './windows-process-tree.ts';
+import { processGroupAlive, watchPosixProcessGroup } from './posix-process-group.ts';
 
 export interface NodeRuntime {
   command: string;
@@ -356,6 +357,7 @@ async function runProjectCommand(args: string[]): Promise<void> {
   });
   let requestedSignal: NodeJS.Signals | undefined;
   let killTimer: NodeJS.Timeout | undefined;
+  let hardTimer: NodeJS.Timeout | undefined;
   const stop = (received: NodeJS.Signals) => {
     if (requestedSignal !== undefined) return;
     requestedSignal = received;
@@ -363,7 +365,13 @@ async function runProjectCommand(args: string[]): Promise<void> {
     if (process.platform !== 'win32') {
       killTimer = setTimeout(() => {
         killTimer = undefined;
+        if (!processGroupAlive(child)) return;
         terminateRuntimeChild(child, 'SIGKILL');
+        hardTimer = setTimeout(() => {
+          terminateRuntimeChild(child, 'SIGKILL');
+          process.exitCode = requestedSignal === 'SIGINT' ? 130 : 143;
+          process.exit(process.exitCode);
+        }, 5_000);
       }, 3_000);
     }
   };
@@ -373,11 +381,15 @@ async function runProjectCommand(args: string[]): Promise<void> {
   process.on('SIGTERM', onTerminate);
   await new Promise<void>((settle) => {
     let ended = false;
+    let childExited = child.exitCode !== null || child.signalCode !== null;
+    let childClosed = false;
     const finish = (code: number | null, error?: Error) => {
       if (ended) return;
       ended = true;
-      if (killTimer !== undefined) clearTimeout(killTimer);
+      groupWatcher.stop();
+      for (const timer of [killTimer, hardTimer]) if (timer !== undefined) clearTimeout(timer);
       killTimer = undefined;
+      hardTimer = undefined;
       process.off('SIGINT', onInterrupt);
       process.off('SIGTERM', onTerminate);
       if (error) console.error(error.message);
@@ -385,8 +397,18 @@ async function runProjectCommand(args: string[]): Promise<void> {
       else process.exitCode = code ?? 1;
       settle();
     };
+    const groupWatcher = watchPosixProcessGroup(child, () => {
+      if (childExited && childClosed) finish(child.exitCode);
+    });
+    child.once('exit', () => {
+      childExited = true;
+      if (childClosed && !processGroupAlive(child)) finish(child.exitCode);
+    });
     child.once('error', (error) => finish(1, error));
-    child.once('close', (code) => finish(code));
+    child.once('close', (code) => {
+      childClosed = true;
+      if (process.platform === 'win32' || (childExited && !processGroupAlive(child))) finish(code);
+    });
   });
 }
 
