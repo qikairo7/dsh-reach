@@ -12,17 +12,16 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
 export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'check.yml',
-  'cloud-review.yml',
   'compatibility.yml',
-  'ocr-runtime.yml',
   'e2e-agent.yml',
   'publish.yml',
-  'green-zone.yml',
+  'auto-merge.yml',
+  'release-explore.yml',
   'eval-llm.yml',
-  'pr-review.yml',
   'qa-security.yml',
   'wiki.yml',
-  'windows-process-e2e.yml',
+  'pr-review.yml',
+  'ocr-review.yml',
 ]);
 
 const FORBIDDEN_TOP_LEVEL = new Set(['references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);
@@ -44,7 +43,6 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   'LICENSE',
   'README.en.md',
   'README.md',
-  'REVIEW.md',
   'assets',
   'config',
   'docs',
@@ -365,6 +363,30 @@ function testBoundaryProblems(root: string, files: readonly string[]): string[] 
   return [...new Set(problems)];
 }
 
+const FORBIDDEN_BUREAUCRACY = [
+  'scripts/green-zone.ts',
+  'scripts/main-gate.ts',
+  'green-zone.yml',
+  'cloud-review.yml',
+  'ocr-runtime.yml',
+  'config/coverage.ts',
+];
+
+function bureaucracySourceProblems(root: string, files: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    if (!/^(?:src|scripts|tests|config)\//u.test(file) && !/^\.github\/workflows\//u.test(file)) continue;
+    if (!/\.(?:ts|mjs|yml)$/u.test(file)) continue;
+    const text = readFileSync(join(root, file), 'utf8');
+    if (file === 'scripts/check-standards.ts' || file === 'config/oxlint-contracts.mjs' || file === 'config/rule-manifest.ts') continue;
+    for (const needle of FORBIDDEN_BUREAUCRACY) {
+      if (text.includes(needle))
+        problems.push(`${file} 引用了已废除的审批门禁或覆盖率门禁组件：${needle}；修法：删除该引用，由确定性 CI 检查承担门禁`);
+    }
+  }
+  return problems;
+}
+
 export function standardsProblems(root: string = ROOT): string[] {
   const problems: string[] = [];
   let trackedPaths: string[];
@@ -382,6 +404,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     return problems.sort();
   }
   const files = [...new Set(sourcePaths)].filter((file) => !file.split('/').includes('.git') && existsSync(join(root, file)));
+  if (trackedPaths.includes('REVIEW.md')) problems.push('REVIEW.md 已废弃，请删除该文件');
   for (const file of trackedPaths) {
     const rootEntry = file.split('/')[0] ?? '';
     if (!ALLOWED_ROOT_ENTRIES.has(rootEntry)) problems.push(`仓库白名单外根目录或文件：${rootEntry}`);
@@ -412,6 +435,7 @@ export function standardsProblems(root: string = ROOT): string[] {
     problems.push(...sourceBoundaryProblems(file, readFileSync(join(root, file), 'utf8')));
   }
   problems.push(...testBoundaryProblems(root, files));
+  problems.push(...bureaucracySourceProblems(root, files));
   if (!existsSync(join(root, '.github/workflows'))) problems.push('缺少 .github/workflows');
   return [...new Set(problems)].sort();
 }

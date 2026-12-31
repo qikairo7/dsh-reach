@@ -22,7 +22,11 @@
         "varsIgnorePattern": "^_",
         "caughtErrorsIgnorePattern": "^_"
       }
-    ]
+    ],
+    "dsh-contract/no-unit-tests": "error",
+    "dsh-contract/cli-process-tests": "error",
+    "dsh-contract/server-purity": "error",
+    "dsh-contract/no-approval-bureaucracy": "error"
   },
   "overrides": [
     {
@@ -43,5 +47,6 @@
       }
     }
   ],
-  "ignorePatterns": ["**/node_modules/**"]
+  "ignorePatterns": ["**/node_modules/**"],
+  "jsPlugins": ["./config/oxlint-contracts.mjs"]
 }

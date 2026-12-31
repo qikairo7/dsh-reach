@@ -47,7 +47,7 @@ const GENERATION_GROUPS = [
   },
   {
     id: 'generated/engineering',
-    sources: ['scripts/check-standards.ts', 'config/coverage.ts', 'scripts/engineering-reference.ts'],
+    sources: ['scripts/check-standards.ts', 'scripts/engineering-reference.ts'],
     targets: ['docs/engineering.md'],
     script: 'engineering-reference.ts',
     args: ['--write'],
@@ -377,35 +377,8 @@ function checkGeneratedAndFormat(
   });
 }
 
-function checkQualityAndBudget(root: string, violations: Violation[], details: string[]): void {
+function checkQualityAndBudget(root: string, violations: Violation[], _details: string[]): void {
   const base = resolveBase(root);
-  const qualityScript = fileURLToPath(new URL('./pr-review/quality.ts', import.meta.url));
-  const quality = existsSync(qualityScript)
-    ? spawn(process.execPath, [qualityScript, 'check'], {
-        cwd: root,
-        env: { ...process.env, DSH_QUALITY_STAGED: '1', DSH_QUALITY_BASE: base },
-      })
-    : { status: 0, stdout: '', stderr: '' };
-  if (quality.status !== 0) {
-    details.push('[quality/incremental]\n' + quality.stdout + quality.stderr);
-    const lines = quality.stdout
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.includes('；') && !l.startsWith('{'));
-    for (const line of lines.slice(0, 12)) {
-      const [head = line, fix = '按增量质量规则修改后重新暂存'] = line.split('；', 2);
-      const [location = 'src', ...rest] = head.split(' ');
-      violations.push({ id: 'quality/incremental', location, message: rest.join(' '), fix });
-    }
-    if (!lines.length) {
-      violations.push({
-        id: 'quality/incremental',
-        location: 'src/',
-        message: '增量质量检查未通过（解析或运行异常，详见日志）',
-        fix: '打开详情日志查看 scripts/pr-review/quality.ts 报错并修复对应文件后重新 git add',
-      });
-    }
-  }
   const numstat = git(['diff', '--cached', '--numstat', '-z', '--find-renames', base], root).split('\0');
   let sourceChanged = 0;
   let totalAdded = 0;

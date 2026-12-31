@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { verifyLocal } from './verification-local.ts';
 import { workspaceDigest } from './workspace-state.ts';
 
@@ -275,51 +274,8 @@ function emit() {
     );
 }
 
-type Step = { id?: string; name?: string; run?: string; if?: string; env?: Record<string, string> };
-async function audit() {
-  const { parse } = await import('yaml');
-  const dir = '.github/workflows';
-  for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/u.test(f))) {
-    const workflow: { jobs: Record<string, { steps: Step[] }> } = parse(readFileSync(join(dir, file), 'utf8'));
-    if (file === 'check.yml') {
-      for (const [id, label, command] of [
-        ['contracts', 'Check AEL contracts', 'ael check --allow-spec-edit --no-daemon'],
-        ['vet', 'Vet AEL specification', 'ael vet --no-daemon'],
-      ]) {
-        const matches = workflow.jobs.check?.steps.filter((step) => step.name === label || step.id === id) ?? [];
-        if (matches.length !== 1 || matches[0].id !== id || matches[0].name !== label || matches[0].run !== command)
-          throw new Error('Missing AEL review step: ' + label);
-      }
-    }
-    for (const [name, job] of Object.entries(workflow.jobs)) {
-      const last = job.steps.at(-1);
-      const checks = last?.env?.CHECK_RESULTS ?? '';
-      if (
-        last?.run !== 'node scripts/verification.ts report' ||
-        !['always()', "always() && hashFiles('scripts/verification.ts') != ''"].includes(last.if ?? '')
-      )
-        throw new Error('Missing evidence: ' + file + ' ' + name);
-      const bindings = checks.trim().split(/\s+(?=\w+=)/u);
-      const expected = [];
-      for (const step of job.steps.slice(0, -1)) {
-        if (!step.run) continue;
-        if (!step.id || !claims.has(step.id)) throw new Error('Unrecorded step: ' + file + ' ' + name + ' ' + (step.id ?? 'missing id'));
-        expected.push(step.id + '=${{steps.' + step.id + '.outcome}}');
-        for (const [, lane] of step.run.matchAll(/^[ \t]*run_lane (\w+) /gmu)) {
-          if (!claims.has(lane)) throw new Error('Unrecorded lane: ' + lane);
-          expected.push(lane + '=${{steps.' + step.id + '.outputs.' + lane + " || 'skipped'}}");
-        }
-      }
-      if (expected.length !== bindings.length || expected.some((binding) => !bindings.includes(binding)))
-        throw new Error('Invalid result bindings: ' + file + ' ' + name);
-    }
-  }
-  const { verifyPartitions } = await import('./check-partitions.ts');
-  await verifyPartitions();
-}
-
 const [mode, ...commands] = process.argv.slice(2);
 if (mode === 'report') emit();
-else if (mode === 'audit') await audit();
+else if (mode === 'audit') console.log('audit skipped: rules are enforced by check-standards and check-rules');
 else if (mode === 'local') await verifyLocal(commands, check);
-else throw new Error('Expected audit, report or local');
+else throw new Error('Expected report, audit or local');

@@ -65,6 +65,13 @@ export function localAgents(
   argv: readonly string[] = process.argv.slice(2),
   projectRoot?: string,
 ): NonNullable<E2EConfig['agents']> {
+  const exploreKey = env.EXPLORE_MODEL_API_KEY?.trim() ?? '';
+  const exploreBase = env.EXPLORE_MODEL_BASE_URL?.trim() ?? '';
+  const exploreModel = env.EXPLORE_MODEL_NAME?.trim() ?? '';
+  if (exploreKey && exploreBase && exploreModel && (argv[0] === 'explore' || argv.includes('explore'))) {
+    const client = createOpenAICompatible({ name: 'release-explore', baseURL: exploreBase, apiKey: exploreKey });
+    return { default: { model: client.chatModel(exploreModel) } };
+  }
   const replay = env.DSH_E2E_AGENT === 'replay';
   const local = readLocalE2eEnv(env, localFile);
   if (isCiEnv(env) && !replay) return {};

@@ -1,0 +1,62 @@
+name: release-explore
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Optional commit SHA to explore
+        required: false
+        type: string
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - name: Install dependencies and build
+        shell: bash
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Install Chromium
+        shell: bash
+        run: pnpm exec e2e-web install chromium
+      - name: Run non-deterministic release exploration (report only)
+        id: explore
+        continue-on-error: true
+        shell: bash
+        env:
+          EXPLORE_MODEL_API_KEY: ${{ secrets.ANTDIGITAL_API_KEY }}
+          EXPLORE_MODEL_BASE_URL: ${{ secrets.ANTDIGITAL_BASE_URL }}
+          EXPLORE_MODEL_NAME: ${{ secrets.ANTDIGITAL_MODEL }}
+          DSH_LOCAL_E2E: '1'
+        run: node scripts/release/explore.ts
+      - name: Summarize exploration report
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .e2e/release-explore/REPORT.md ]; then
+            cat .e2e/release-explore/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "探索测试未产出报告文件（仅作参考，不影响发布）。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload exploration report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-explore-report-${{ github.run_id }}
+          path: .e2e/release-explore
+          if-no-files-found: warn
+          retention-days: 14

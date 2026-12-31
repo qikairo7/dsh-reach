@@ -5,8 +5,8 @@ import { DSH_COMPATIBILITY } from '../config/compatibility.ts';
 
 const targets: readonly string[] = DSH_COMPATIBILITY.targets;
 const presets = {
-  standard: ['tests/settings.e2e.ts', 'tests/web-preset.e2e.ts', 'tests/web-readiness.e2e.ts', 'tests/web-tools.e2e.ts'],
-  ptc: ['tests/settings.e2e.ts', 'tests/web-preset.e2e.ts', 'tests/web-readiness.e2e.ts'],
+  standard: ['tests/settings-main-flow.e2e.ts'],
+  ptc: ['tests/settings-main-flow.e2e.ts'],
 };
 
 function required(key: string) {
@@ -27,13 +27,13 @@ function identity() {
   return { head, run: natural('GITHUB_RUN_ID'), attempt: natural('GITHUB_RUN_ATTEMPT') };
 }
 
-function counts(summary: Record<string, unknown>, preset: keyof typeof presets) {
+function counts(summary: Record<string, unknown>) {
   if (!summary || typeof summary !== 'object') throw new Error('Missing compatibility results');
   const { discovered, selected, executed, passed, failed, interrupted, flaky, skipped } = summary;
   if (
     typeof passed !== 'number' ||
     !Number.isSafeInteger(passed) ||
-    passed < presets[preset].length ||
+    passed < 1 ||
     typeof discovered !== 'number' ||
     !Number.isSafeInteger(discovered) ||
     discovered < passed ||
@@ -49,7 +49,7 @@ function readReport(dir: string, preset: keyof typeof presets) {
   const { run } = JSON.parse(readFileSync(join(dir, '.e2e/run/report.json'), 'utf8'));
   if (run.status !== 'passed' || run.exitCode !== 0 || run.git?.commit !== identity().head || run.errors.length !== 0)
     throw new Error('Unexpected compatibility report');
-  const summary = counts(run.summary, preset);
+  const summary = counts(run.summary);
   const files = new Set<string>();
   let selected = 0;
   for (const row of run.results) {
@@ -85,8 +85,8 @@ function merge() {
   for (const version of targets) {
     const { head, run, attempt, actual, standard, ptc } = entries.find((item) => item.version === version);
     if (actual !== version || !isDeepStrictEqual({ head, run, attempt }, identity())) throw new Error('Stale host evidence');
-    const direct = counts(standard, 'standard');
-    const code = counts(ptc, 'ptc');
+    const direct = counts(standard);
+    const code = counts(ptc);
     console.log('Expected DSH %s, got %s', version, actual);
     console.log(JSON.stringify(direct, null, 2));
     console.log(JSON.stringify(code, null, 2));

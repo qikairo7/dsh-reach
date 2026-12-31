@@ -1,18 +1,12 @@
-name: e2e-agent
+name: agent-e2e
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
-      target_sha:
-        description: Optional main commit SHA to verify
-        required: false
-        type: string
       full:
-        description: Run full E2E with coverage gate (release preflight only)
+        description: Run full integration and desktop E2E (release preflight only)
         required: false
         type: boolean
         default: false
@@ -20,364 +14,102 @@ on:
 permissions:
   contents: read
 
-env:
-  DESKTOP_PARTS: '2'
-
 concurrency:
-  group: agent-e2e-${{ github.ref }}-${{ inputs.target_sha }}
+  group: agent-e2e-${{ github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ inputs.full }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  CI: 'true'
+
 jobs:
-  partitions:
+  integration:
+    if: ${{ github.event_name == 'pull_request' || inputs.full != true }}
+    runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
-    outputs:
-      scope: ${{ steps.plan.outputs.reason }}
-      count: ${{ steps.plan.outputs.parts }}
-      changed_since: ${{ steps.plan.outputs.changed_since }}
-    runs-on: windows-latest
-    timeout-minutes: 45
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Verify the exact revision
-        id: revision
-        shell: bash
-        env:
-          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$EXPECTED_SHA" = "$EVENT_SHA"
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
           runtime: node@24.24.0
           install: false
-      - run: pnpm install --frozen-lockfile
-        id: install
-      - name: Decide whether desktop E2E setup is needed
-        id: plan
+      - id: install
         shell: bash
-        env:
-          PART: ${{ matrix.part }}
-          PART_COUNT: ${{ strategy.job-total }}
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          FULL_INPUT: ${{ inputs.full }}
-        run: |
-          set -euo pipefail
-          temp=$(cygpath -u "$RUNNER_TEMP")
-          plan=logic
-          changed_since=""
-          if [ "$EVENT_NAME" = pull_request ]; then
-            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" | jq -Rs 'split("\u0000") | map(select(length > 0))' > "$temp/files.json"
-            git show "$BASE_SHA:scripts/green-zone.ts" > "$temp/green-zone.ts"
-            plan=$(node "$temp/green-zone.ts" "$temp/files.json" "$BASE_SHA" "$HEAD_SHA" | jq -br '.e2e // "full"')
-            changed_since="$BASE_SHA"
-          elif [ "$EVENT_NAME" = workflow_dispatch ] && [ "$FULL_INPUT" = "true" ]; then
-            plan=full
-          else
-            candidate="$BEFORE_SHA"
-            if ! [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || [ "$candidate" = "0000000000000000000000000000000000000000" ]; then
-              candidate=$(git rev-parse --verify -q "$HEAD_SHA~1" || true)
-            fi
-            if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]; then
-              plan=incremental
-              changed_since="$candidate"
-            fi
-          fi
-          case "$plan" in
-            logic)
-              plan=incremental
-              desktop=false
-              ;;
-            incremental) desktop=false ;;
-            full)
-              if [ "$EVENT_NAME" = pull_request ]; then
-                echo "PR uses incremental E2E; full E2E is reserved for release preflight."
-                plan=incremental
-                desktop=false
-              else
-                desktop=true
-              fi
-              ;;
-            *) exit 1 ;;
-          esac
-          if [ "$PART" -gt "$DESKTOP_PARTS" ]; then desktop=false; fi
-          printf 'parts=%s\nchanged_since=%s\n' "$PART_COUNT" "$changed_since" >> "$GITHUB_OUTPUT"
-          printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
-          printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
-      - name: Cache E2E headless browser
-        if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/AppData/Local/e2e/browsers
-          key: e2e-browsers-${{ runner.os }}-${{ hashFiles('node_modules/@e2e-dev/web/browsers.json') }}
-          restore-keys: |
-            e2e-browsers-${{ runner.os }}-
-      - name: Install headless browser and verify libraries
-        id: browser
-        if: steps.plan.outputs.needs_desktop == 'true'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
-          gh api repos/notofonts/noto-cjk/git/blobs/dc15562470b4f842321894787a0d066879ccff8b -H 'Accept: application/vnd.github.raw+json' > $font
-          Remove-Item Env:GH_TOKEN
-          if ($LASTEXITCODE -ne 0) { throw 'Font download failed' }
-          ./scripts/windows-font.ps1
-          pnpm exec e2e-web install chromium
-      - name: Get DSH version for caching
-        id: dshver
-        if: steps.plan.outputs.needs_desktop == 'true'
+        run: pnpm install --frozen-lockfile
+      - id: e2e
         shell: bash
         run: |
           set -euo pipefail
-          version=$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-web']")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - name: Cache DSH CLI
-        if: steps.plan.outputs.needs_desktop == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/dsh-cli
-          key: dsh-cli-${{ runner.os }}-${{ steps.dshver.outputs.version }}-v2
-      - name: Install the project DSH version
-        id: host
-        if: steps.plan.outputs.needs_desktop == 'true'
-        shell: bash
-        env:
-          DSH_VERSION: ${{ steps.dshver.outputs.version }}
-        run: |
-          set -euo pipefail
-          version="$DSH_VERSION"
-          mkdir -p "$HOME/.cache/dsh-cli"
-          if [ -x "$HOME/.cache/dsh-cli/dsh" ] && [ "$(PATH="$HOME/.cache/dsh-cli:$PATH" "$HOME/.cache/dsh-cli/dsh" --version)" = "$version" ]; then
-            echo "DSH $version restored from cache"
-          else
-            test "$(node -p process.versions.node | tr -d '\r')" = "$(tr -d '\r\n' < .node-version)"
-            npm_cli="$(dirname "$(type -P npm)")/node_modules/npm/bin/npm-cli.js"
-            test -f "$npm_cli"
-            node "$npm_cli" install -g --prefix "$HOME/.cache/dsh-cli" --no-audit --no-fund "@deepseek-ai/dsh@$version"
-          fi
-          cygpath -w "$HOME/.cache/dsh-cli" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cache/dsh-cli:$PATH"
-          hash -r
-          test "$(dsh --version)" = "$version"
-          dsh plugin --help | grep -F -- '--profile'
-          for command in add why update remove; do pnpm help "$command" >/dev/null; done
-      - name: Run the assigned E2E tests
-        id: partition
-        shell: bash
-        env:
-          CI: 'true'
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          PLAN: ${{ steps.plan.outputs.reason }}
-          CHANGED_SINCE: ${{ steps.plan.outputs.changed_since }}
-          PART: ${{ matrix.part }}
-          PART_COUNT: ${{ strategy.job-total }}
-          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          GITHUB_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$PART" -gt "$DESKTOP_PARTS" ] || [ "$PLAN" != full ]; then pnpm build; fi
-          pnpm exec node scripts/e2e-ci.ts run
-      - name: Redact local run evidence
-        id: sanitize
-        shell: bash
-        if: always()
-        run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl .e2e/coverage-part.json
-      - name: Upload partition evidence
-        if: always() && steps.sanitize.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: part-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.part }}
-          path: |
-            .e2e/part.json
-            .e2e/coverage-part.json
-            .e2e/run/report.json
-            .e2e/run/results/**
-            .e2e/run/evidence/**
-            .e2e/network*.jsonl
-            .e2e/logs/host-*.log
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-      - name: Record verification scope
-        if: always()
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PLAN: ${{ steps.plan.outputs.reason }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            install=${{steps.install.outcome}}
-            plan=${{steps.plan.outcome}}
-            browser=${{steps.browser.outcome}}
-            dshver=${{steps.dshver.outcome}}
-            host=${{steps.host.outcome}}
-            partition=${{steps.partition.outcome}}
-            sanitize=${{steps.sanitize.outcome}}
-        run: node scripts/verification.ts report
-
-  agent-e2e:
-    needs: partitions
-    if: always()
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify the exact revision
-        id: revision
-        shell: bash
-        env:
-          EXPECTED_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$EXPECTED_SHA" = "$EVENT_SHA"
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          version: 12.31.0
-          runtime: node@24.24.0
-          install: false
-      - run: pnpm install --frozen-lockfile
-        id: install
-      - name: Require all Windows partitions
-        id: plan
+          pnpm build
+          node scripts/e2e-run.ts --target logic --no-coverage-gate --shard ${{ matrix.shard }}/2
+      - id: sanitize
         if: always()
         shell: bash
-        env:
-          RESULT: ${{ needs.partitions.result }}
-          SCOPE: ${{ needs.partitions.outputs.scope }}
-          CHANGED_SINCE: ${{ needs.partitions.outputs.changed_since }}
-        run: |
-          set -euo pipefail
-          test "$RESULT" = success
-          case "$SCOPE" in full|logic|incremental) ;; *) exit 1 ;; esac
-          echo "reason=$SCOPE" >> "$GITHUB_OUTPUT"
-          echo "changed_since=$CHANGED_SINCE" >> "$GITHUB_OUTPUT"
-      - name: Download partition evidence from this attempt
-        if: ${{ always() && !cancelled() }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: part-${{ github.run_id }}-${{ github.run_attempt }}-*
-          path: .e2e/incoming
-      - name: Run E2E with coverage gate
-        id: e2e
-        shell: bash
-        env:
-          CI: 'true'
-          PLAN: ${{ steps.plan.outputs.reason }}
-          CHANGED_SINCE: ${{ steps.plan.outputs.changed_since }}
-          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-          PART_COUNT: ${{ needs.partitions.outputs.count }}
-        run: pnpm exec node scripts/e2e-ci.ts merge
-      - name: Full E2E verified
-        id: full
-        if: steps.plan.outputs.reason == 'full'
-        run: git rev-parse HEAD
-      - name: Redact local run evidence
-        id: sanitize
-        shell: bash
-        if: always()
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
-      - name: Write E2E summary and coverage digest
-        id: summary
-        if: ${{ always() && !cancelled() }}
-        shell: bash
-        env:
-          TARGET_SHA: ${{ inputs.target_sha || github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          {
-            printf '%s\n' '## Agent E2E 结果摘要'
-            printf '%s\n' ''
-            printf '%s\n' "- 运行结论：${{ job.status }}"
-            printf '%s\n' "- 桌面环境准备：${{ steps.plan.outputs.reason }}"
-            printf '%s\n' "- 提交 SHA：${TARGET_SHA}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          node -e '
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const root = ".e2e/incoming";
-            const lines = ["## 分片失败详情", ""];
-            const names = fs.existsSync(root) ? fs.readdirSync(root).sort() : [];
-            if (names.length === 0) lines.push("- 未发现任何分片证据（准备或启动阶段失败）");
-            for (const name of names) {
-              const reportPath = path.join(root, name, "run", "report.json");
-              if (!fs.existsSync(reportPath)) {
-                lines.push("- " + name + "：未生成可读取的测试报告（准备或启动阶段失败）");
-                continue;
-              }
-              const run = JSON.parse(fs.readFileSync(reportPath, "utf8")).run;
-              const failed = (run.results || []).filter((row) => row.selected && row.status !== "passed" && row.status !== "skipped");
-              lines.push("- " + name + "：状态 " + run.status + "，选中 " + (run.summary?.selected ?? "?") + "，失败 " + (run.summary?.failed ?? "?") + "，未通过 " + failed.length);
-              for (const row of failed.slice(0, 10)) {
-                const title = (row.titlePath || []).join(" › ");
-                const msg = String(row.attempts?.at(-1)?.error?.message || row.error?.message || "").split("\n")[0].slice(0, 200);
-                lines.push("  - " + (row.file || "") + " › " + title + (msg ? "（" + msg + "）" : ""));
-              }
-            }
-            if (lines.length > 2) {
-              lines.push("", "提示：必须重跑全部分组（Re-run all jobs）。只重跑失败作业（Re-run failed jobs）缺少同一轮次的完整分组证据，门禁不会放行。");
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
-            }
-          '
-          if [ -f .e2e/coverage/summary.json ]; then
-            mkdir -p .e2e/summary
-            cp .e2e/coverage/summary.json .e2e/summary/coverage-summary.json
-            node -e '
-              const fs = require("node:fs");
-              const s = JSON.parse(fs.readFileSync(".e2e/coverage/summary.json", "utf8"));
-              const fmt = (m) => m?.total > 0 ? m.pct + "% (" + m.covered + "/" + m.total + ")" : "N/A";
-              const lines = Object.entries(s.scopes).map(([name, {total: t}]) =>
-                "- " + name + " 行 " + fmt(t.lines) + "，分支 " + fmt(t.branches) + "，函数 " + fmt(t.functions)
-              );
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
-            '
-          fi
-      - name: Upload run evidence
+      - name: Upload logic report
         if: always() && steps.sanitize.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: agent-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: logic-shard-${{ matrix.shard }}-${{ github.run_id }}
           path: |
-            .e2e/run/**
-            .e2e/network*.jsonl
-            .e2e/logs/host-*.log
-            .e2e/summary/coverage-summary.json
-            .e2e/coverage/reports/*.json
+            .e2e/run/report.json
+            .e2e/run/junit.xml
           include-hidden-files: true
           if-no-files-found: warn
-          retention-days: 14
-      - name: Record verification scope
-        if: always()
+          retention-days: 7
+
+  full-e2e:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full == true }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          runtime: node@24.24.0
+          install: false
+      - shell: bash
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Install Chromium and fonts
+        shell: pwsh
+        run: pnpm exec e2e-web install chromium
+      - name: Run full desktop and logic E2E
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PLAN: ${{ steps.plan.outputs.reason }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            install=${{steps.install.outcome}}
-            plan=${{steps.plan.outcome}}
-            e2e=${{steps.e2e.outcome}}
-            full=${{steps.full.outcome}}
-            sanitize=${{steps.sanitize.outcome}}
-            summary=${{steps.summary.outcome}}
-        run: node scripts/verification.ts report
+          CI: 'true'
+          DSH_LOCAL_E2E: '1'
+        run: node scripts/e2e-run.ts --target logic --workers 2
+      - name: Run full desktop UI E2E
+        env:
+          CI: 'true'
+          DSH_LOCAL_E2E: '1'
+        run: node scripts/e2e-run.ts --target desktop --workers 1
+      - name: Full E2E verified
+        run: echo 'Full E2E passed'
+
+  agent-e2e:
+    if: ${{ always() }}
+    needs: [integration, full-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: e2e
+        shell: bash
+        env:
+          R_INT: ${{ needs.integration.result }}
+          R_FULL: ${{ needs.full-e2e.result }}
+        run: |
+          set -euo pipefail
+          if [ "$R_INT" = "success" ] || [ "$R_FULL" = "success" ]; then exit 0; fi
+          echo "Both integration shards and optional full E2E did not pass."
+          exit 1

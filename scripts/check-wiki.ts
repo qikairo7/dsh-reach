@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { Marked } from 'marked';
 import { getHeadingList, gfmHeadingId } from 'marked-gfm-heading-id';
 import { topology } from './topology.ts';
-import { classificationArgs } from './green-zone.ts';
 
 const repo = 'https://github.com/qikairo7/dsh-reach/';
 const wiki = repo + 'wiki/';
@@ -24,14 +23,6 @@ function checkCommands(files: string[]) {
             errors.add(file + ' unknown script ' + script[2]);
           const entry = /^\s*node\s+((?:scripts|tests)\/[a-z0-9_./-]+\.ts)(?:\s|$)/iu.exec(line)?.[1];
           if (entry && (entry.includes('..') || !existsSync(entry))) errors.add(file + ' missing CLI ' + entry);
-          if (entry === 'scripts/green-zone.ts' && line.includes('--explain')) {
-            const args = line.trim().split(/\s+/u).slice(2);
-            try {
-              classificationArgs(args.map((arg) => (arg === '<base-sha>' ? 'a'.repeat(40) : arg === '<head-sha>' ? 'b'.repeat(40) : arg)));
-            } catch {
-              errors.add(file + ' missing base/head SHA in ' + entry);
-            }
-          }
         }
       },
     }).parse(readFileSync(file, 'utf8'));

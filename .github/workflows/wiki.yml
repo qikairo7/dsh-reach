@@ -53,12 +53,3 @@ jobs:
           printf '人工复核范围包括使用场景、安全说明和排障建议。\n' >> "$GITHUB_STEP_SUMMARY"
           echo "wiki_sha=$wiki_sha" >> "$GITHUB_OUTPUT"
           pnpm check:wiki "$RUNNER_TEMP/wiki"
-      - name: Record verification scope
-        if: always()
-        env:
-          WIKI_SHA: ${{ steps.wiki.outputs.wiki_sha }}
-          CHECK_RESULTS: >-
-            revision=${{steps.revision.outcome}}
-            install=${{steps.install.outcome}}
-            wiki=${{steps.wiki.outcome}}
-        run: node scripts/verification.ts report
