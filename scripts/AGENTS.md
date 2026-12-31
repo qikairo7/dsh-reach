@@ -11,7 +11,7 @@
 
 ## 测试与证据边界
 
-- 测试只能用 `tests/**/*.e2e.ts` 并走项目 `e2e` 入口；禁止单元测试及 `node:test`、vitest 等单测框架，禁止在测试代码中运行时 `import` `scripts/` 内部模块——用子进程调用 CLI 验证真实退出码、stdout/stderr 和落盘文件。本机运行测试与 E2E 由 `scripts/local-e2e-gate.ts` 硬闸拦截（非 GitHub Actions 且未设 `DSH_LOCAL_E2E=1` 时退出码 78），修改 `e2e-run.ts`、`e2e-product.ts`、`test-selection.ts` 或 `prove-fix.ts` 时必须保留该硬闸调用；全量 E2E 只在发版前由远端 CI 执行。
+- 测试只能用 `tests/**/*.e2e.ts` 并走项目 `e2e` 入口；禁止单元测试及 `node:test`、vitest 等单测框架，禁止在测试代码中运行时 `import` `scripts/` 内部模块——用子进程调用 CLI 验证真实退出码、stdout/stderr 和落盘文件。本机运行测试与 E2E 由各测试入口内联硬闸拦截（非 GitHub Actions 且未设 `DSH_LOCAL_E2E=1` 时退出码 78），修改 `e2e-run.ts`、`e2e-product.ts`、`test-selection.ts` 或 `prove-fix.ts` 时必须保留该硬闸调用；全量 E2E 只在发版前由远端 CI 执行。
 - 修改验证入口、运行证据绑定或 CI 步骤时，同步维护 `scripts/verification.ts` 的证据声明与审计规则、`package.json` 脚本以及引用它们的测试，保证本地 `pnpm check` 与 CI 口径一致。
 - 所有生成文件的修改必须改源头后运行 `pnpm docs:generate`；pre-commit 与 CI 校验生成内容无漂移，不手改生成段落。
 - 工作流文件必须命中 `scripts/check-standards.ts` 的 `ALLOWED_WORKFLOWS`；工作流变更必须对照可信基准核验，不得由 PR 自证放宽合并条件。
