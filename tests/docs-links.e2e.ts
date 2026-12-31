@@ -95,12 +95,17 @@ test.describe('产品文档与相对链接', { platforms: ['node'], tags: ['docs
     for (const file of ['README.md', 'README.en.md', '.github/THIRD_PARTY_NOTICES.md']) {
       expect(readFileSync(resolve(root, file), 'utf8')).toContain(credit);
     }
-    for (const file of ['README.md', 'README.en.md']) {
-      expect(readFileSync(resolve(root, file), 'utf8'), `${file} 不应再引用已删除的 robots.txt`).not.toContain('robots.txt');
-    }
     const notices = readFileSync(resolve(root, '.github/THIRD_PARTY_NOTICES.md'), 'utf8');
     for (const text of ['content_filter_strategy_lxml.py', 'END OF TERMS AND CONDITIONS', 'Attribution Requirement'])
       expect(notices).toContain(text);
+  });
+
+  test('根目录 robots.txt 已移除且 README 不再引用它', { tags: ['smoke'] }, () => {
+    expect(existsSync(resolve(root, 'robots.txt')), '根目录不应再保留 robots.txt').toBe(false);
+    for (const file of ['README.md', 'README.en.md']) {
+      const markdown = readFileSync(resolve(root, file), 'utf8');
+      expect(markdown, `${file} 不应再链接或引用已删除的 robots.txt`).not.toMatch(/(?:\.{1,2}\/|\/)robots\.txt\b/u);
+    }
   });
 
   test('发布包的运行时与宿主依赖声明和清单一致', { tags: ['smoke'] }, () => {
