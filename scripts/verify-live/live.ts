@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { constants, copyFile, lstat, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { buildAndPack, stopHeldChild, waitForAddress } from './build.ts';
 import { claimPaths } from './layout.ts';
@@ -59,20 +59,28 @@ async function liveFailure(
 }
 
 async function e2eInstallEnv(env: NodeJS.ProcessEnv, run: string, manifest: unknown) {
-  const { LOCALAPPDATA, COREPACK_HOME, XDG_CACHE_HOME, PNPM_BIN, npm_execpath } = process.env;
-  if (process.platform !== 'win32' || !LOCALAPPDATA || !isAbsolute(LOCALAPPDATA) || COREPACK_HOME || XDG_CACHE_HOME || PNPM_BIN) return env;
-  if (!npm_execpath || !env.PATH || run.includes(delimiter)) return env;
+  if (process.platform !== 'win32' || !env.PATH || run.includes(delimiter)) return env;
   if (!manifest || typeof manifest !== 'object' || !('packageManager' in manifest) || typeof manifest.packageManager !== 'string')
     return env;
   const version = /^pnpm@(\d+\.\d+\.\d+)$/u.exec(manifest.packageManager)?.[1];
   if (!version) return env;
-  const source = join(LOCALAPPDATA, 'node', 'corepack', 'v1', 'pnpm', version, 'pnpm-native.exe');
-  if (npm_execpath !== source) return env;
+  const { LOCALAPPDATA, COREPACK_HOME, XDG_CACHE_HOME } = process.env;
+  const cacheHome =
+    COREPACK_HOME ??
+    (LOCALAPPDATA
+      ? join(LOCALAPPDATA, 'node', 'corepack')
+      : XDG_CACHE_HOME
+        ? join(XDG_CACHE_HOME, 'node', 'corepack')
+        : process.env.HOME
+          ? join(process.env.HOME, '.cache', 'node', 'corepack')
+          : undefined);
+  if (cacheHome === undefined) return env;
+  const native = join(cacheHome, 'v1', 'pnpm', version, 'pnpm-native.exe');
   const prefix = await assertOwnedArtifactPath(join(run, 'installer-'));
   try {
-    if (!(await lstat(source)).isFile()) return env;
+    if (!(await lstat(native)).isFile()) return env;
     const bin = await mkdtemp(prefix);
-    await copyFile(source, join(bin, 'pnpm.exe'), constants.COPYFILE_EXCL);
+    await copyFile(native, join(bin, 'pnpm.exe'), constants.COPYFILE_EXCL);
     return { ...env, PATH: bin + delimiter + env.PATH };
   } catch (error) {
     console.warn('无法为隔离安装准备 pnpm，沿用原命令路径', errorCode(error));
