@@ -223,5 +223,14 @@
     "mechanism": "良性缓存命中用例显式配置 searchCacheTtlMs=60000 消除时间竞态，并将断言收紧为第二次零出站请求",
     "verifierFile": "tests/search-invariant-properties.e2e.ts",
     "testTitle": "带普通百分号文本与编码敏感赋值的混合查询不会把补抓正文写入公开缓存，自然语言冒号不误伤"
+  },
+  {
+    "id": "miss-2026-pack-toolchain-ci-setup",
+    "source": "PR CI e2e-agent partitions (3) 在 pnpm/setup 安装环境下运行失败",
+    "miss": "打包测试依赖宿主 Corepack 缓存目录与 corepack/dist/pnpm.js 固定入口，CI 改用 pnpm/setup 直接提供原生 pnpm 后没有 Corepack 缓存导致两项用例报错",
+    "category": "验证入口环境前提缺失或未真正执行",
+    "mechanism": "测试自带隔离原生 pnpm 副本（从 PNPM_HOME、PATH 或 Corepack 缓存定位）+ 严格隔离 PATH + mock registry 零请求断言，并用模拟 pnpm/setup 环境本地复验",
+    "verifierFile": "tests/pack-toolchain.e2e.ts",
+    "testTitle": "packs with packageManager pin without requesting registry metadata"
   }
 ]
