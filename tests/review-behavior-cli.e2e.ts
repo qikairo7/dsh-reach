@@ -40,6 +40,10 @@ test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', '
     expect(job).not.toContain(': write');
     expect(job).toContain('node scripts/green-zone.ts /tmp/pr-files.json --explain');
     expect(job).not.toContain('eligible');
+    const merge = source.split('\n  auto-merge:')[1]?.split('\n  main-gate:')[0] ?? '';
+    expect(merge).toContain("jq -e '.eligible == true and .redLinePaths == []' /tmp/decision.json >/dev/null");
+    expect(merge.indexOf('node scripts/main-gate.ts guard')).toBeGreaterThan(0);
+    expect(merge.indexOf('gh api -X PUT')).toBeGreaterThan(merge.indexOf('node scripts/main-gate.ts guard'));
     const cwd = mkdtempSync(join(tmpdir(), 'pr-classify-'));
     try {
       writeFileSync(join(cwd, 'pr-files.json'), JSON.stringify(['src/client/page.ts']));
@@ -50,6 +54,7 @@ test.describe('绿区分类命令', { platforms: ['node'], tags: ['standards', '
         env,
       });
       expect(output).toContain('独立安全审查');
+      expect(output).toContain('禁止自动合并');
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

@@ -15,12 +15,12 @@ export function verify(success: boolean) {
   if (!merged) healthy = success;
 }
 
-export function attempt(eligible: boolean, accepted: boolean, full: boolean, verified: boolean) {
+export function attempt(eligible: boolean, redLine: boolean, accepted: boolean, full: boolean, verified: boolean) {
   if (merged) return;
-  risky = !eligible;
+  risky = !eligible || redLine;
   reviewed = accepted;
   incomplete = full && !verified;
-  merged = allowDelivery(eligible, reviewed, current, full, verified, healthy);
+  merged = allowDelivery(eligible, redLine, reviewed, current, full, verified, healthy);
 }
 
 export const authorizedMerge = () => !merged || (!risky && reviewed && current && !incomplete && healthy);

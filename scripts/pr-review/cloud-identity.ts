@@ -1,8 +1,9 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createPrivateKey, sign } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { fetchPullRequest, resolvePullRequestNumber, ghJson } from './collect.ts';
-import { gitText, revision, verifyReceipt, type Verdict } from './independent.ts';
+import { dispatchAllowed, gitText, revision, verifyReceipt, type Verdict } from './independent.ts';
 
 const repo = 'qikairo7/dsh-reach';
 
@@ -58,6 +59,12 @@ function dispatch() {
   const receipt = body + '.' + sign(null, Buffer.from(body), createPrivateKey(key)).toString('base64url');
   if (receipt.length > 60000) throw new Error('Receipt too large');
   verifyReceipt(receipt, required('CLOUD_REVIEW_PUBLIC_KEY'), expected);
+  if (!dispatchAllowed(expected)) {
+    writeFileSync(join(required('RUNNER_TEMP'), 'review.receipt'), receipt, { mode: 0o600, flag: 'wx' });
+    output('manual_review', 'true');
+    console.log('Review verified; automatic merge not authorized for PR ' + expected.pr);
+    return;
+  }
   ghJson('repos/' + repo + '/actions/workflows/green-zone.yml/dispatches', {
     method: 'POST',
     input: { ref: 'main', inputs: { pr_number: String(expected.pr), review_receipt: receipt } },

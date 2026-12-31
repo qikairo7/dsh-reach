@@ -132,21 +132,6 @@ export function classificationArgs(args: readonly string[]) {
   return { file, explain, base: refs[0], head: refs[1] };
 }
 
-function typographyOnly(path: string, base: string, head: string) {
-  if (![base, head].every(isCommit)) return false;
-  if (!['src/client/style.ts', 'src/client/style-detail.ts', 'src/client/style-responsive.ts'].includes(path)) return false;
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', timeout: 10000 });
-  if (![base, head].every((sha) => git('ls-tree', sha, '--', path).startsWith('100644 blob '))) return false;
-  const before = git('show', base + ':' + path).split('\n');
-  const after = git('show', head + ':' + path).split('\n');
-  const size = /^ +font-size: (?:1[2-9]|2[0-4])px;$/u;
-  const leading = /^ +line-height: 1[.][3-8][0-9]?;$/u;
-  return (
-    before.length === after.length &&
-    before.every((line, i) => line === after[i] || [size, leading].some((pattern) => pattern.test(line) && pattern.test(after[i])))
-  );
-}
-
 function sensitiveEdits(paths: readonly string[], base: string, head: string) {
   if (!paths.some((p) => p.startsWith('src/') && !isRedLinePath(p)) || ![base, head].every(isCommit)) return new Set<string>();
   const risk =
@@ -180,18 +165,12 @@ export function classifyPullPaths(paths: readonly string[], base = '', head = ''
   }
   const sensitive = sensitiveEdits(normalized, base, head);
   const redLinePaths = normalized.filter((p) => isRedLinePath(p) || sensitive.has(p)).sort();
-  if (normalized.length === 1 && typographyOnly(normalized[0] ?? '', base, head)) {
-    return { eligible: true, e2e: 'full', redLinePaths, reason: '仅调整设置页字号或行高，须全量验收与审查通过后自动合并' };
-  }
-  if (normalized.length === 1 && normalized[0] === '.github/repo-metadata.md') {
-    return { eligible: true, e2e: 'full', redLinePaths, reason: '仅调整仓库展示信息，须全量验收与审查通过后自动合并' };
-  }
   if (redLinePaths.length > 0) {
     return {
       eligible: false,
       e2e: 'full',
       redLinePaths,
-      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），须独立安全审查、行为验收与全量验证通过后自动合并`,
+      reason: `触及 ${redLinePaths.length} 个红线文件（计费、凭据、出网安全、工作流、门禁规则、依赖锁文件或发布链路），须独立安全审查、全量验收和维护者当次明确批准，禁止自动合并`,
     };
   }
   return {
