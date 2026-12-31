@@ -136,22 +136,23 @@ function e2eFacts(revision: string, plan: string) {
   if (
     document.schemaVersion !== 'report-1' ||
     run === undefined ||
-    run?.vcs === null ||
-    typeof run.vcs !== 'object' ||
-    (run.vcs as { commit?: unknown }).commit !== revision ||
+    run?.git === null ||
+    typeof run.git !== 'object' ||
+    (run.git as { commit?: unknown }).commit !== revision ||
     run.status !== 'passed' ||
     !Array.isArray(run.results)
   )
     throw new Error('Unverified E2E report');
   const result = run as {
     id?: unknown;
-    wrapperId?: unknown;
+    extensions?: unknown;
     results: Array<{ selected?: unknown; status?: unknown; source?: { file?: unknown; line?: unknown } }>;
     summary: { passed?: unknown; failed?: unknown; skipped?: unknown; selected?: unknown };
   };
   if (typeof run.id !== 'string' || run.id.length === 0 || verification.reportId !== run.id)
     throw new Error('E2E verification metadata belongs to another report');
-  if (run.wrapperId !== verification.id) throw new Error('E2E report belongs to another wrapper run');
+  const extensions = typeof run.extensions === 'object' && run.extensions !== null ? (run.extensions as Record<string, unknown>) : {};
+  if (extensions['dsh-reach.wrapper-id'] !== verification.id) throw new Error('E2E report belongs to another wrapper run');
   if (verification.coverage) {
     const summaryBytes = readFileSync('.e2e/coverage/summary.json');
     const digest = createHash('sha256').update(summaryBytes).digest('hex');

@@ -117,14 +117,14 @@ jobs:
           printf 'parts=%s\nchanged_since=%s\n' "$PART_COUNT" "$changed_since" >> "$GITHUB_OUTPUT"
           printf 'needs_desktop=%s\nreason=%s\n' "$desktop" "$plan" >> "$GITHUB_OUTPUT"
           printf 'E2E scope: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
-      - name: Cache Playwright headless shell
+      - name: Cache E2E headless browser
         if: steps.plan.outputs.needs_desktop == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/AppData/Local/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') }}
+          path: ~/AppData/Local/e2e/browsers
+          key: e2e-browsers-${{ runner.os }}-${{ hashFiles('node_modules/@e2e-dev/web/browsers.json') }}
           restore-keys: |
-            playwright-${{ runner.os }}-
+            e2e-browsers-${{ runner.os }}-
       - name: Install headless browser and verify libraries
         id: browser
         if: steps.plan.outputs.needs_desktop == 'true'

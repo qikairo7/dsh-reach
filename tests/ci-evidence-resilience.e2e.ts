@@ -30,7 +30,7 @@ test.describe('CI 失败证据保全与并发替代', { platforms: ['node'] }, (
       mkdirSync(join(root, 'tests'), { recursive: true });
       writeFileSync(
         join(root, 'e2e.config.ts'),
-        "export default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', platform: 'node' }], output: '.e2e/run' };",
+        "const engine = (name) => ({ name, version: '1.0.0', platform: 'node', appIdentity: () => name });\nexport default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', engine: engine('logic') }], output: '.e2e/run' };",
       );
       for (const file of ['one', 'two']) {
         writeFileSync(

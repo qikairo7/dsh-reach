@@ -4,7 +4,7 @@ import { startMockModel } from './support/mock-model.ts';
 import { configureMockDshModel, runDshToolTask } from './support/dsh-model.ts';
 
 dshTest.describe('网页工具调用预设', () => {
-  dshTest('同一会话搜索、读取官方来源并拒绝回环目标', async ({ app, browser, dsh, screen }) => {
+  dshTest('同一会话搜索、读取官方来源并拒绝回环目标', async ({ dsh, screen }) => {
     const preset = process.env.DSH_E2E_PRESET;
     if (preset !== undefined && preset !== 'standard' && preset !== 'ptc') throw new Error('Unexpected agent preset');
     const url = 'https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html?preset=conversation';
@@ -20,10 +20,8 @@ dshTest.describe('网页工具调用预设', () => {
       },
     ]);
     try {
-      await configureMockDshModel({ app, dsh, screen });
+      await configureMockDshModel({ dsh, screen });
       await runDshToolTask({
-        app,
-        dsh,
         screen,
         task: '使用 web_search 查找 TypeScript 4.9 satisfies 文档，用 web_fetch 读取官方说明，再检查回环地址是否会被拒绝。',
       });
@@ -57,8 +55,8 @@ dshTest.describe('网页工具调用预设', () => {
       if (dsh.dshVersion === '0.4.1-alpha.1') {
         const conversationTab = screen.getByRole('tab', { name: /^(对话|Chat)$/u });
         if (await conversationTab.isVisible().catch(() => false)) await conversationTab.click();
-        const annotations = browser.locator('[data-reach-annotation]');
-        const doneFold = browser.locator('[data-turn-process="1"]').first();
+        const annotations = screen.locator('[data-reach-annotation]');
+        const doneFold = screen.locator('[data-turn-process="1"]').first();
         if ((await doneFold.isVisible().catch(() => false)) && (await doneFold.getAttribute('aria-expanded')) !== 'true') {
           await doneFold.click();
         }
@@ -76,7 +74,7 @@ dshTest.describe('网页工具调用预设', () => {
         expect(texts.filter((text) => text.trim() === '' || text.includes('失败')).length).toBe(0);
         expect(texts.every((text) => !/typescriptlang\.org|127\.0\.0\.1/u.test(text))).toBe(true);
       }
-      await saveToolEvidence('web-' + (preset ?? 'default'), mock, screen, browser);
+      await saveToolEvidence('web-' + (preset ?? 'default'), mock, screen);
     } finally {
       await mock.close();
     }

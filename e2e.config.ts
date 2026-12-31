@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { experimental_decide } from 'ai';
 import { htmlReporter } from '@e2e-dev/html-reporter';
 import { web } from '@e2e-dev/web';
+import { defineEngine } from 'e2e/engine';
 import type { E2EConfig, TestFilter } from 'e2e';
 import { ci, decisionModel, hasDecisionSource, jevModel, jevPreview } from './config/jev.ts';
 import { desktopAppUrl, isolatedSessionToken, localAgents, readLocalE2eEnv } from './config/e2e-agent.ts';
@@ -90,14 +91,21 @@ function decisionFilters(): TestFilter[] {
   ];
 }
 
+const logicEngine = defineEngine({
+  name: 'logic',
+  version: '1.0.0',
+  platform: 'node',
+  appIdentity: () => 'logic',
+});
+
 const desktopTarget = {
   name: 'desktop',
-  platform: 'web',
-  engine: web({ viewport: { width: 1710, height: 969 }, locale: 'zh-CN' }),
-  app: {
-    url: desktopAppUrl(process.env, process.argv.slice(2), projectRoot),
-    identity: 'dsh-reach-isolated-desktop',
-  },
+  appIdentity: 'dsh-reach-isolated-desktop',
+  engine: web({
+    app: { url: desktopAppUrl(process.env, process.argv.slice(2), projectRoot) },
+    viewport: { width: 1710, height: 969 },
+    locale: 'zh-CN',
+  }),
 };
 
 export default {
@@ -105,10 +113,11 @@ export default {
   targets: [
     {
       name: 'logic',
-      platform: 'node',
+      engine: logicEngine,
     },
     desktopTarget,
   ],
+  telemetry: false,
   agents: localAgents(process.env, localFile, process.argv.slice(2), projectRoot),
   secrets: Object.fromEntries(
     Object.entries({ isolatedSession: token, jev: process.env.TYPESAFE_AI_API_KEY, magpie: process.env.MAGPIE_API_KEY }).filter(
@@ -127,6 +136,6 @@ export default {
   timeout: 180_000,
   cleanupTimeout: 90_000,
   actionTimeout: 30_000,
-  assertionTimeout: 10_000,
+  expect: { timeout: 10_000 },
   output: '.e2e/run',
 } satisfies E2EConfig;

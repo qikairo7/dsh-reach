@@ -54,7 +54,7 @@ function fixtureForHosts() {
   );
   writeFileSync(
     join(fixture.root, 'e2e.config.ts'),
-    "export default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'desktop', platform: 'node' }], workers: 1, retries: 0 };\n",
+    "const engine = (name) => ({ name, version: '1.0.0', platform: 'node', appIdentity: () => name });\nexport default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'desktop', engine: engine('desktop') }], workers: 1, retries: 0 };\n",
   );
   writeProbeTest(fixture.root, 'first-host-case', 'expect(1).toBe(1);');
   writeProbeTest(fixture.root, 'second-host-case', 'expect(2).toBe(2);');

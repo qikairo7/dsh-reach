@@ -300,7 +300,10 @@ export function completeRun(start: ReturnType<typeof beginRun>, output: string, 
     reportFinish >= reportStart &&
     reportFinish <= finishedMs
   ) {
-    report.wrapperId = start.id;
+    report.extensions = {
+      ...((report.extensions as Record<string, unknown> | undefined) ?? {}),
+      'dsh-reach.wrapper-id': start.id,
+    };
     if (document !== undefined) writeFileSync(join(output, 'report.json'), JSON.stringify(document, null, 2) + '\n');
     reportId = report.id;
   }

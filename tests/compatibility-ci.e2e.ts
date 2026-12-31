@@ -31,7 +31,7 @@ function fixture(prefix: string, head: string, slots: string | undefined, runId:
     const passed = files.length;
     const results = files.map((file) => ({ file: 'tests/' + file + '.e2e.ts', targetId: 'desktop', selected: true, status: 'passed' }));
     const summary = { discovered: 5, selected: passed, executed: passed, passed, failed: 0, interrupted: 0, flaky: 0, skipped: 0 };
-    const run = { vcs: { commit: head }, status: 'passed', exitCode: 0, errors: [], results, summary };
+    const run = { git: { commit: head }, status: 'passed', exitCode: 0, errors: [], results, summary };
     mkdirSync(join(cwd, '.e2e/run'), { recursive: true });
     writeFileSync(join(cwd, '.e2e/run/report.json'), JSON.stringify({ run }));
   };

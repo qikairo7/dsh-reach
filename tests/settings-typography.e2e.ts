@@ -2,15 +2,15 @@ import { expect } from 'e2e';
 import { dshTest, openDshSettings } from './support/dsh.ts';
 
 dshTest.describe('设置页排版', () => {
-  dshTest('宽屏和窄屏都能区分选项与说明，文字不会横向溢出', { tags: ['smoke'] }, async ({ app, browser, dsh, screen }) => {
-    await openDshSettings(app, screen, dsh);
-    const settings = browser.locator('[data-page="settings"]:not([aria-busy="true"])');
+  dshTest('宽屏和窄屏都能区分选项与说明，文字不会横向溢出', { tags: ['smoke'] }, async ({ context, dsh, screen }) => {
+    await openDshSettings(screen, dsh);
+    const settings = screen.locator('[data-page="settings"]:not([aria-busy="true"])');
     await settings.waitFor();
     const results = [];
     for (const width of [1710, 1024, 640, 390]) {
-      await browser.setViewport({ width, height: 1360 });
-      await browser.locator('[data-fetch-policy]').waitFor();
-      const layout = await browser.evaluate(async () => {
+      await context.setViewport({ width, height: 1360 });
+      await screen.locator('[data-fetch-policy]').waitFor();
+      const layout = await screen.evaluate(async () => {
         type Box = { clientWidth: number; scrollWidth: number; getBoundingClientRect(): { width: number } };
         const page = globalThis as unknown as {
           document: { fonts: { ready: Promise<unknown> }; querySelector(selector: string): Box; querySelectorAll(selector: string): Box[] };

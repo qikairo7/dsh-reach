@@ -45,7 +45,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
       mkdirSync(join(root, 'tests'));
       writeFileSync(
         join(root, 'e2e.config.ts'),
-        "export default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', platform: 'node' }], output: '.e2e/run' };",
+        "const engine = (name) => ({ name, version: '1.0.0', platform: 'node', appIdentity: () => name });\nexport default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'logic', engine: engine('logic') }], output: '.e2e/run' };",
       );
       for (const file of ['first', 'second']) {
         writeFileSync(
@@ -138,7 +138,7 @@ test.describe('Windows 分片验收', { platforms: ['node'] }, () => {
         reportId: run.id,
         coverageDigest,
       });
-      expect(verification.id).toBe(run.wrapperId);
+      expect(verification.id).toBe(run.extensions['dsh-reach.wrapper-id']);
       expect(verification.inputDigest).toBe(verification.inputAfter);
       expect(run.usage).toMatchObject({ discoveredResults: 3, modelCachedTokens: 23, estimatedCostUsd: 0.03 });
       expect(run.results.map((row: { file: string }) => row.file).sort()).toEqual([

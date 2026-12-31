@@ -116,8 +116,8 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
       const report = {
         schemaVersion: 'report-1',
         id: 'fixture-report',
-        wrapperId: 'fixture-run',
-        vcs: { commit: 'a'.repeat(40) },
+        extensions: { 'dsh-reach.wrapper-id': 'fixture-run' },
+        git: { commit: 'a'.repeat(40) },
         summary: { selected: 1, passed: 1, failed: 0, skipped: 0 },
         results: [{ selected: true, status: 'passed', source: { file: 'tests/flow.e2e.ts', line: 9 }, log: 'untrusted-output' }],
         status: 'passed',
@@ -130,7 +130,7 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
       const stale = probe();
       expect(stale.status).toBe(1);
       expect(stale.stdout).toBe('');
-      report.vcs.commit = revision;
+      report.git.commit = revision;
       const current = probe();
       expect(current.status, current.stderr).toBe(0);
       expect(current.stdout).toContain('tests/flow.e2e.ts:9');
@@ -139,9 +139,9 @@ test.describe('自动化验收证据', { platforms: ['node'], tags: ['smoke'] },
       writeFileSync(join(dir, 'verification.json'), JSON.stringify(verification));
       expect(probe().stderr).toContain('belongs to another report');
       verification.reportId = 'fixture-report';
-      report.wrapperId = 'other-wrapper';
+      report.extensions['dsh-reach.wrapper-id'] = 'other-wrapper';
       expect(probe().stderr).toContain('another wrapper run');
-      report.wrapperId = 'fixture-run';
+      report.extensions['dsh-reach.wrapper-id'] = 'fixture-run';
       verification.coverage = true;
       mkdirSync(join(root, '.e2e/coverage'), { recursive: true });
       writeFileSync(
