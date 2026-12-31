@@ -382,7 +382,7 @@
           "content_hash": "a5b2d5cc00cdb3246e19d2a837abe2955312f26e301bd2482baf55b9bce14f7f"
         },
         "tests/delivery-guard.e2e.ts": {
-          "content_hash": "6e9942df52bb67d3aa164af91a985b8b983b25274afc3cbd00ce984561dab5cc"
+          "content_hash": "a429152a095ffd1efcc62404427c64e9eae79c6ef24b32426cc81451024f5dda"
         },
         "tests/delivery.e2e.ts": {
           "content_hash": "e06632b648cf1fdcacb24e2069c0522d14567055102823716bd6eb9414065f91"

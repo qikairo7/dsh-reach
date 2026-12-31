@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from 'e2e';
 
@@ -70,7 +70,9 @@ test(
       const plan = join(cwd, 'plan.json');
       mkdirSync(join(cwd, 'src'));
       const snapshot = (path: string) => {
-        writeFileSync(join(cwd, path), 'export const value = 1;\n');
+        const target = join(cwd, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, 'export const value = 1;\n');
         git('add', '--', path);
         git('commit', '-qm', 'change');
         const head = git('rev-parse', 'HEAD');
@@ -118,6 +120,10 @@ test(
         expect(blocked.status).toBe(1);
         expect(blocked.stderr).toContain('Automatic merge not authorized');
       }
+      const workflow = snapshot('.github/workflows/delivery-extra.yml');
+      const blockedWorkflow = workflow();
+      expect(blockedWorkflow.status).toBe(1);
+      expect(blockedWorkflow.stderr).toContain('explicit verification against the trusted');
       for (const change of [{ eligible: false }, { e2e: 'logic' }, { redLinePaths: ['src/quota.ts'] }])
         expect(green(change).status).toBe(1);
     } finally {
