@@ -100,7 +100,7 @@ function installHooks(auto: boolean): void {
 
 function resolveBase(root: string): string {
   const merging = spawn('git', ['rev-parse', '--verify', 'MERGE_HEAD'], { cwd: root });
-  if (merging.status === 0 && /^[0-9a-f]{40}$/mu.test(merging.stdout.trim())) {
+  if (merging.status === 0 && /^[0-9a-f]{40}$/u.test(merging.stdout.trim())) {
     const target = merging.stdout.trim();
     const isMainlineSync = spawn('git', ['merge-base', '--is-ancestor', target, 'origin/main'], { cwd: root }).status === 0;
     return isMainlineSync ? target : git(['rev-parse', 'HEAD'], root).trim();
@@ -128,30 +128,12 @@ function stagedEntries(root: string): Array<{ status: string; path: string }> {
 
 function checkMergeIntegrity(root: string, violations: Violation[]): void {
   if (git(['ls-files', '-u', '-z'], root).length > 0) {
-    violations.push({
-      id: 'merge/unresolved',
-      location: 'index',
-      message: '索引中仍存在未合并的冲突路径',
-      fix: '手动解决冲突文件后重新 git add 对应文件再提交',
-    });
+    violations.push({ id: 'merge/unresolved', location: 'index', message: '索引中仍存在未合并的冲突路径', fix: '解决后重新 git add' });
   }
-  const diff = git(['diff', '--cached', '--no-color', '--unified=0', '--diff-filter=ACMR'], root);
-  const opens = new Set<string>();
-  const closes = new Set<string>();
-  let path = '';
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ b/')) path = line.slice(6);
-    else if (/^\+<{7}(?:\s|$)/u.test(line)) opens.add(path);
-    else if (/^\+>{7}(?:\s|$)/u.test(line)) closes.add(path);
-  }
-  for (const file of opens) {
-    if (closes.has(file)) {
-      violations.push({
-        id: 'merge/conflict-markers',
-        location: file,
-        message: '暂存文件同时包含 <<<<<<< 与 >>>>>>> 冲突标记',
-        fix: '清除残留冲突标记并确认最终内容后重新 git add',
-      });
+  for (const entry of stagedEntries(root).filter((item) => item.status !== 'D')) {
+    const text = spawn('git', ['show', `:${entry.path}`], { cwd: root }).stdout;
+    if (/^<{7}(?:\s|$)/mu.test(text) && /^>{7}(?:\s|$)/mu.test(text)) {
+      violations.push({ id: 'merge/conflict-markers', location: entry.path, message: '含冲突起止标记', fix: '清除标记后重新 git add' });
     }
   }
 }
