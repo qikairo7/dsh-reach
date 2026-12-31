@@ -152,15 +152,13 @@ export async function runReleasePrerequisites(
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = process.env.PUBLISH_TARGET_SHA ?? process.argv[2] ?? '';
   const repo = process.env.GITHUB_REPOSITORY ?? '';
-  const mainSha = execFileSync('gh', ['api', `repos/${repo}/git/ref/heads/main`, '--jq', '.object.sha'], {
-    encoding: 'utf8',
-    timeout: 30_000,
-    windowsHide: true,
-  }).trim();
-  runReleasePrerequisites(repo, target, mainSha)
-    .then((result) => console.log(`Release prerequisites ready: target run ${result.target}, main run ${result.main}`))
-    .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    });
+  try {
+    const ref = api(`repos/${repo}/git/ref/heads/main`) as { object?: { sha?: string } };
+    const mainSha = ref.object?.sha ?? '';
+    const result = await runReleasePrerequisites(repo, target, mainSha);
+    console.log(`Release prerequisites ready: target run ${result.target}, main run ${result.main}`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
