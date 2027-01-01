@@ -21,7 +21,6 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'qa-security.yml',
   'wiki.yml',
   'pr-review.yml',
-  'ocr-review.yml',
 ]);
 
 const FORBIDDEN_TOP_LEVEL = new Set(['references', 'proofs', 'patches', 'lean-toolchain', 'e2e', 'pr-artifacts']);

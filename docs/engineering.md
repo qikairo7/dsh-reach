@@ -37,7 +37,6 @@
 - `publish.yml` 在发布时尝试触发 `release-explore.yml`，派发失败不阻断发布。该工作流也可手动或按周定时触发，由模型在隔离宿主和网络 fixture 中探索设置页与工具调用，输出 `REPORT.md`、trace、artifact 与 Step Summary。探索步骤允许失败，报告供发版前修复参考，不作为发布必过门槛。
 - 下列自动化产物独立产出审查参考，`auto-merge.yml` 仅执行原生自动合并请求。远端是否将任一作业列为必过检查仍以 GitHub 实际配置为准。
 - `pr-review.yml`（`pr-review-cards`）在 `check` 完成后或手动触发时汇总检查状态，并上传 HTML 审查卡片 artifact。
-- `ocr-review.yml` 使用固定提交的 OpenCodeReview 官方 action（`ocr_version: '1.15.7'`），允许失败，产出 PR 行内建议、汇总评论和原始 JSON artifact。
 - `eval-llm.yml` 在主干工具定义或评测配置变更、每日定时或手动触发时，以 `EVAL_LLM_API_KEY`、`EVAL_LLM_BASE_URL`、`EVAL_LLM_MODEL` 配置的模型执行真实联网工具调用评测并上传报告。
 
 ## 当前门槛
