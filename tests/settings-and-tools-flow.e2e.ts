@@ -62,7 +62,7 @@ dshTest.describe('端到端宿主用户流程（设置与工具调用）', () =>
     await expect.poll(() => visibleTriggers.count(), { timeout: 30_000 }).toBeGreaterThan(0);
     const closedTexts = await visibleTriggers.allTextContents();
     await expect(closedTexts.some((text) => /来源|sources|HTTP/u.test(text))).toBe(true);
-    await expect(closedTexts.every((text) => !text.includes('typescriptlang.org') && !text.includes('token='))).toBe(true);
+    await expect(closedTexts.every((text) => !/https?:\/\/|[A-Za-z0-9-]+\.[A-Za-z]{2,}/u.test(text))).toBe(true);
 
     const firstTrigger = visibleTriggers.first();
     await firstTrigger.click();
