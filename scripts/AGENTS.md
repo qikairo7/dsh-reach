@@ -14,3 +14,12 @@
 
 - `docs/engineering.md` 的“当前门槛”由 `scripts/engineering-reference.ts` 根据 `scripts/check-standards.ts` 的 `MAX_FILE_LINES` 生成，修改源头后运行 `pnpm docs:generate`。
 - 配置参考、README、依赖参考与工程参考的生成内容从各自源头更新，保持生成区与来源一致。
+
+## 进程托管
+
+- Windows 短生命周期进程统一经 `scripts/windows-job-process.ts` 的 `spawnManagedProcess` 启动，取消经 `terminateManagedWindowsChild` 只终止持有的包装器句柄，由 Job Object 回收根进程及其专属后代；不得回退到裸 PID 或 `taskkill`。
+- `terminateProcess` 对未托管的 Windows `ChildProcess` 直接忽略，不抛错也不降级；`abortChild` 捕获取消失败并记录，避免取消回调中断正常收尾。
+- 包装器源码是 `scripts/windows-job-wrapper.cs`，运行时用系统自带 .NET Framework `csc.exe` 编译到每进程独立的临时目录，退出时清理；不提交二进制，不复用共享缓存。编译、入 Job 或包装器启动失败必须显式失败，不降级为未托管启动。
+- `scripts/windows-job-wrapper.cs` 让包装器在创建业务根进程前加入只设置 `KILL_ON_JOB_CLOSE` 的 Job，保留原参数、环境、工作目录、stdio 与退出码；不要加入 breakaway 标志。
+- `scripts/verify-live/live.ts` 启动的常驻宿主是专用长生命周期进程，不套用短生命周期包装器，避免启动命令退出时被父级 Job 连带回收；其会话 PID、启动时间字段和收尾协议保持不变。`scripts/e2e-host.ts` 直接启动 `verify-live` 也属于该专用路径。
+- 回归入口为 `node scripts/dev-runtime.ts <command> [args...]`；定向验证至少覆盖退出码、stdio、根先退后代回收、取消隔离、嵌套 Job 与编译失败拒绝降级。

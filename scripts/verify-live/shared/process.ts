@@ -1,10 +1,11 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { abortChild } from '../../process-cancellation.ts';
 import { resolvePnpmExecutable, terminateProcess } from '../../dev-runtime.ts';
 import { windowsKillProcessTree } from '../../windows-process-tree.ts';
+import { spawnManagedProcess } from '../../windows-job-process.ts';
 
 import { delay, elapsed, errorCode, errorMessage, tailBuffer } from './text.ts';
 import { TAIL_BYTES, type ResolvedDsh, type ResolvedPnpm, type RunLoggedResult, type RunOptions, type RunResult } from './types.ts';
@@ -97,7 +98,7 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     let timedOut = false;
     let child: ChildProcess;
     try {
-      child = spawn(command, args, {
+      child = spawnManagedProcess(command, args, {
         cwd,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -111,18 +112,10 @@ export function runCapture(command: string, args: string[], { cwd, env, timeoutM
     const detachAbort = abortChild(child, signal);
     const timer = setTimeout(() => {
       timedOut = true;
-      if (process.platform === 'win32' && child.pid !== undefined) {
-        const cleanup = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 15_000,
-        });
-        if (cleanup.error !== undefined || cleanup.status !== 0) {
-          err.push(`PROCESS_CLEANUP_TIMEOUT ${cleanup.error?.message ?? `taskkill exit ${cleanup.status ?? -1}`}`);
-          child.kill('SIGKILL');
-        }
-      } else {
+      try {
         terminateProcess(child, 'SIGKILL', true);
+      } catch (error) {
+        err.push(`PROCESS_CLEANUP_FAILED ${errorMessage(error)}`);
       }
     }, timeoutMs);
     const done = (code: number) => {

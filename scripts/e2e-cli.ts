@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { packWithCache } from './pack-cache.ts';
 import { resolvePnpm } from './verify-live/shared.ts';
 import { abortChild } from './process-cancellation.ts';
+import { spawnManagedProcess } from './windows-job-process.ts';
 
 const manifest = findPackageJSON('e2e', import.meta.url);
 if (!manifest) throw new Error('Install the project dependencies before running e2e');
@@ -26,7 +26,7 @@ export async function runChild(
 ): Promise<number> {
   options.signal?.throwIfAborted();
   return new Promise<number>((resolveExit, reject) => {
-    const child = spawn(command, args, {
+    const child = spawnManagedProcess(command, args, {
       cwd: options.cwd,
       env,
       stdio: ['ignore', tag === undefined ? 'inherit' : 'pipe', tag === undefined ? 'inherit' : 'pipe'],
@@ -74,7 +74,7 @@ export async function captureChild(
 ): Promise<{ code: number; stdout: string }> {
   signal?.throwIfAborted();
   return new Promise<{ code: number; stdout: string }>((resolveResult, reject) => {
-    const child = spawn(command, args, {
+    const child = spawnManagedProcess(command, args, {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'inherit'],

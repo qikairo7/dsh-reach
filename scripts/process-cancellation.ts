@@ -27,7 +27,13 @@ export function createRunCancellation() {
 
 export function abortChild(child: ChildProcess, signal?: AbortSignal): () => void {
   if (signal === undefined) return () => {};
-  const stop = () => terminateProcess(child, 'SIGKILL', true);
+  const stop = () => {
+    try {
+      terminateProcess(child, 'SIGKILL', true);
+    } catch (error) {
+      console.error('进程取消失败：' + (error instanceof Error ? error.message : String(error)));
+    }
+  };
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
   return () => signal.removeEventListener('abort', stop);

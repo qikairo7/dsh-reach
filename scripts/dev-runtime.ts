@@ -1,10 +1,10 @@
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { windowsKillProcessTree } from './windows-process-tree.ts';
 import { processGroupAlive, watchPosixProcessGroup } from './posix-process-group.ts';
+import { isManagedWindowsChild, spawnManagedProcess, terminateManagedWindowsChild } from './windows-job-process.ts';
 
 export interface NodeRuntime {
   command: string;
@@ -150,19 +150,8 @@ export function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = '
   const pid = child.pid;
   if (pid === undefined) return;
   if (process.platform === 'win32') {
-    const rootAlive = child.exitCode === null && child.signalCode === null;
-    try {
-      windowsKillProcessTree(pid, rootAlive);
-    } catch {
-      if (rootAlive) {
-        const result = spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-          stdio: 'ignore',
-          timeout: 10_000,
-          windowsHide: true,
-        });
-        if (result.error || result.status !== 0) child.kill();
-      }
-    }
+    if (!isManagedWindowsChild(child)) return;
+    terminateManagedWindowsChild(child, signal);
     return;
   }
   if (child.exitCode !== null || child.signalCode !== null) {
@@ -348,13 +337,20 @@ async function runProjectCommand(args: string[]): Promise<void> {
   const runtime = selectNodeRuntime(process.cwd());
   const env = runtimeEnvironment(runtime);
   const resolved = commandFor(args[0] ?? '', args.slice(1), env, runtime);
-  const child = spawn(resolved.command, resolved.args, {
-    cwd: process.cwd(),
-    env,
-    stdio: 'inherit',
-    windowsHide: true,
-    detached: process.platform !== 'win32',
-  });
+  let child: ChildProcess;
+  try {
+    child = spawnManagedProcess(resolved.command, resolved.args, {
+      cwd: process.cwd(),
+      env,
+      stdio: 'inherit',
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+    return;
+  }
   let requestedSignal: NodeJS.Signals | undefined;
   let killTimer: NodeJS.Timeout | undefined;
   let hardTimer: NodeJS.Timeout | undefined;

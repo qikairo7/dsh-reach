@@ -1,9 +1,10 @@
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { terminateProcess, type selectNodeRuntime } from './dev-runtime.ts';
 import { processGroupAlive, watchPosixProcessGroup } from './posix-process-group.ts';
 import { redactForCli } from './release/process.ts';
+import { spawnManagedProcess } from './windows-job-process.ts';
 
 interface SummaryRecord {
   readonly id: string;
@@ -113,7 +114,7 @@ export function runVerificationScript(
     let child: ChildProcess;
     const log = createLogCapture(logPath);
     try {
-      child = spawn(command, args, {
+      child = spawnManagedProcess(command, args, {
         cwd,
         env,
         stdio: logPath === undefined ? 'inherit' : ['ignore', 'pipe', 'pipe'],
