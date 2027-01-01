@@ -5,7 +5,6 @@ import { InvalidNetworkModeError, ProviderRequestError, sanitizedRequestError, s
 import { isHTTPURL, parseRetryAfterMs, readResponseText, responseHeadersOf, safeRetryAfterMs } from './httpResponse.ts';
 import { fetchPinned } from './pinnedFetch.ts';
 import { trackSource, trackUsage } from './turn.ts';
-import { sharedCallAnnotations } from './callAnnotations.ts';
 import { registerInternalDeadline } from './deadline.ts';
 
 export function joinURL(baseURL: string, path: string): string {
@@ -210,7 +209,6 @@ export async function requestJSON<T = unknown>(
       (transport === 'auto' && currentAddresses !== undefined && currentAddresses.length > 0);
     for (let hop = 0; ; hop += 1) {
       trackSource(provider, hop > 0);
-      sharedCallAnnotations.current?.noteSource(provider === 'web-search-router' ? 'direct' : provider);
       if (usePinned) {
         const pinned = await fetchPinned(currentUrl, {
           addresses: currentAddresses,

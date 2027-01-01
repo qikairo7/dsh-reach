@@ -63,6 +63,8 @@ DSH-Reach 负责把公开网页转换成可核对的材料。它按查询特征�
 
 需要调整来源顺序、搜索模式、缓存或网络方式时，打开 DSH-Reach 设置页。各项设置的键名、默认值和取值范围见[配置字段](./docs/configuration.md)。
 
+会话中的每次 `web_search` 和 `web_fetch` 会在工具行显示本次实际使用的检索或提取服务，点击可查看回退来源、缓存命中或限流等失败原因，便于核对信息来自哪里。设置页结构与组件规范见[界面与交互设计规范](./docs/ui-design.md)。
+
 ## 安装
 
 安装前确认 DSH 和 Node.js 版本符合要求，且当前 profile 包含宿主网页工具包。标准 bundle 已自带 `@deepseek-ai/dsh-tool-web`，自定义 profile 需要自行提供。

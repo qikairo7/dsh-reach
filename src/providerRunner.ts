@@ -2,6 +2,7 @@ import { canFallbackFailure, FAILURE_CLASSES, errorMessage, failureStatus, inter
 import { isInternalDeadline, type Clock } from './deadline.ts';
 import { attemptsAfterSkip, canAttempt } from './attemptPolicy.ts';
 import { providerSettings } from './settings.ts';
+import { sharedCallAnnotations } from './callAnnotations.ts';
 
 type Capability = 'search' | 'fetch';
 
@@ -220,6 +221,7 @@ export class ProviderRunner<Request, Result> {
 
   recordTrail(capability: Capability, tried: string[], answered: Array<string | undefined>): void {
     this.debug?.('provider trail', { capability, tried, answered });
+    sharedCallAnnotations.current?.noteTrail(capability, tried, answered);
   }
 
   candidates(capability: Capability, order?: readonly string[]): string[] {

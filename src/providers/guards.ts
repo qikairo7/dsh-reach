@@ -1,5 +1,6 @@
 import type { WebFetchRequest, WebFetchResult, WebSearchRequest, WebSearchResult } from '@deepseek-ai/dsh-web/types';
 import { trackOutcome } from '../turn.ts';
+import { classifyAttemptError, sharedCallAnnotations } from '../callAnnotations.ts';
 import { failureStatus, retryAfterMilliseconds } from '../errors.ts';
 import { ENTER_KEY_SLOT, KEY_CREDENTIAL_INSPECT } from '../keyring.ts';
 import type { KeyCredentialInspector } from '../keyring.ts';
@@ -60,9 +61,26 @@ async function guardedCall<Request, Result extends WebSearchResult | WebFetchRes
       if (guard.commit !== undefined) result = await guard.commit(permit, result, { ...context, request: guardedRequest });
     }
     trackOutcome(providerId, capability, result);
+    const httpStatus = 'statusCode' in result && typeof result.statusCode === 'number' ? result.statusCode : undefined;
+    const nonEmpty =
+      'sources' in result
+        ? result.sources.length > 0
+        : (result.statusCode ?? 0) >= 200 && (result.statusCode ?? 0) < 300 && (result.body?.content?.trim().length ?? 0) > 0;
+    sharedCallAnnotations.current?.noteAttempt(providerId, capability, nonEmpty ? 'succeeded' : 'empty', {
+      ...(httpStatus === undefined ? {} : { httpStatus }),
+      ...(nonEmpty ? {} : { reason: 'empty-result' }),
+    });
     return result;
   } catch (error) {
-    if (dispatched && !(error instanceof ProviderSkipError && !error.failure?.attempted)) trackOutcome(providerId, capability);
+    const skipped = error instanceof ProviderSkipError && error.failure?.attempted !== true;
+    if (dispatched && !skipped) trackOutcome(providerId, capability);
+    if (skipped) {
+      sharedCallAnnotations.current?.noteAttempt(providerId, capability, 'skipped', {
+        reason: /cooling down|deadline|budget/u.test(error.message) ? 'cooldown' : 'unavailable',
+      });
+    } else {
+      sharedCallAnnotations.current?.noteAttempt(providerId, capability, 'failed', classifyAttemptError(error));
+    }
     for (const { guard, permit } of [...acquired].reverse()) {
       try {
         await guard.fail?.(permit, error, { ...context, request: guardedRequest });

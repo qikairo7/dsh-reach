@@ -5,7 +5,6 @@ import type { HostPrimitives, HostReact, LocaleText, RenderNode } from './host.t
 import { groupTitleKey } from './locale.ts';
 import { QUICK_FIELDS } from './page-model.ts';
 import type { SetState } from './page-types.ts';
-
 type AdvancedRendererInput = {
   h: HostReact['createElement'];
   UI: HostPrimitives;
@@ -18,7 +17,6 @@ type AdvancedRendererInput = {
   setAdvancedTab: SetState<string>;
   fieldNode: (row: SettingsRow, stripPrefix?: string) => RenderNode;
 };
-
 export function createAdvancedSettings({
   h,
   UI,
@@ -53,73 +51,57 @@ export function createAdvancedSettings({
       'section',
       { key: 'advanced-settings', className: 'dshws-advanced' },
       h(
-        'button',
+        UI.Disclosure,
         {
-          type: 'button',
-          className: 'dshws-global-advanced-toggle',
-          'aria-expanded': open,
-          'aria-controls': 'dsh-reach-advanced',
-          onClick: () => setAdvancedOpen((current) => ({ ...current, global: current.global !== true })),
-        },
-        h('span', {}, t('globalAdvanced')),
-        h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
-      ),
-      h(
-        'div',
-        {
-          id: 'dsh-reach-advanced',
-          className: 'dshws-global-advanced-body',
-          'data-open': open ? 'true' : 'false',
-          'aria-hidden': open ? undefined : true,
-          inert: open ? undefined : true,
+          open,
+          onOpenChange: (next: boolean) => setAdvancedOpen((current) => ({ ...current, global: next })),
+          panelId: 'dsh-reach-advanced',
+          className: 'dshws-global-disclosure',
+          trigger: h('span', { className: 'dshws-disclosure-title' }, t('globalAdvanced')),
         },
         h(
           'div',
-          { className: 'dshws-global-advanced-inner' },
+          { className: 'dshws-advanced-tabs', 'data-advanced-tabs': 'true' },
+          h(UI.SegmentedControl, {
+            id: 'dsh-reach-advanced-tab',
+            value: active.id,
+            options: tabs.map((card) => ({ value: card.id, label: t(card.titleKey) })),
+            onChange: (value: string) => setAdvancedTab(String(value)),
+            label: t('globalAdvanced'),
+            controls: 'dsh-reach-advanced-panel',
+            disabled,
+          }),
+        ),
+        ...errorTabs.map((card) =>
           h(
-            'div',
-            { className: 'dshws-advanced-tabs', 'data-advanced-tabs': 'true' },
-            h(UI.SegmentedControl, {
-              id: 'dsh-reach-advanced-tab',
-              value: active.id,
-              options: tabs.map((card) => ({ value: card.id, label: t(card.titleKey) })),
-              onChange: (value) => setAdvancedTab(String(value)),
-              label: t('globalAdvanced'),
-              controls: 'dsh-reach-advanced-panel',
-              disabled,
-            }),
-          ),
-          ...errorTabs.map((card) =>
-            h(
-              UI.Button,
-              {
-                key: card.id,
-                variant: 'ghost',
-                size: 'sm',
-                className: 'dshws-advanced-error-link',
-                onClick: () => setAdvancedTab(card.id),
-              },
-              t('errorInTab', { name: t(card.titleKey) }),
-            ),
-          ),
-          h(
-            'div',
+            UI.Button,
             {
-              id: `dsh-reach-advanced-panel-${active.id}`,
-              className: 'dshws-advanced-panel',
-              'data-card': active.id,
-              role: 'tabpanel',
-              'aria-labelledby': `dsh-reach-advanced-tab-${active.id}`,
-              tabIndex: -1,
+              key: card.id,
+              variant: 'ghost',
+              size: 'sm',
+              className: 'dshws-advanced-error-link',
+              onClick: () => setAdvancedTab(card.id),
             },
-            ...parameters.map((row) => fieldNode(row)),
-            ...groups.map((group) =>
-              h(
-                'section',
-                { key: group, className: 'dshws-advanced-group', 'data-group': group },
-                h('h3', { className: 'dshws-advanced-group-title' }, t(groupTitleKey(group))),
-                ...SETTINGS_UI.filter((row) => row.card === active.id && row.group === group).map((row) => fieldNode(row)),
-              ),
+            t('errorInTab', { name: t(card.titleKey) }),
+          ),
+        ),
+        h(
+          'div',
+          {
+            id: `dsh-reach-advanced-panel-${active.id}`,
+            className: 'dshws-advanced-panel',
+            'data-card': active.id,
+            role: 'tabpanel',
+            'aria-labelledby': `dsh-reach-advanced-tab-${active.id}`,
+            tabIndex: -1,
+          },
+          ...parameters.map((row) => fieldNode(row)),
+          ...groups.map((group) =>
+            h(
+              'section',
+              { key: group, className: 'dshws-advanced-group', 'data-group': group },
+              h('h3', { className: 'dshws-advanced-group-title' }, t(groupTitleKey(group))),
+              ...SETTINGS_UI.filter((row) => row.card === active.id && row.group === group).map((row) => fieldNode(row)),
             ),
           ),
         ),

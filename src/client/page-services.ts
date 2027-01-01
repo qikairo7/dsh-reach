@@ -3,7 +3,6 @@ import type { BackendRow, SettingsRow } from './catalog.ts';
 import type { Draft } from './draft.ts';
 import type { HostPrimitives, HostReact, LocaleText, RenderNode } from './host.ts';
 import type { BackendView, FocusNodes, SetState, VerifyTarget } from './page-types.ts';
-
 type ServiceRendererInput = {
   h: HostReact['createElement'];
   UI: HostPrimitives;
@@ -23,9 +22,7 @@ type ServiceRendererInput = {
   backendActions: (backend: BackendRow, targets: VerifyTarget[], unsaved: boolean) => RenderNode;
   backendView: (backend: BackendRow) => BackendView;
 };
-
-const serviceOrder = ['anysearch', 'keenable', 'exa', 'tavily', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'x', 'http'];
-
+const serviceOrder = ['tavily', 'exa', 'anysearch', 'keenable', 'firecrawl', 'tinyfish', 'crawl4ai', 'zhihu', 'x', 'http'];
 export function createServiceRenderers({
   h,
   UI,
@@ -40,27 +37,16 @@ export function createServiceRenderers({
   focusNodes,
   setAdvancedOpen,
   fieldNode,
-  backendConfigured,
   credentialBlock,
   backendActions,
   backendView,
 }: ServiceRendererInput) {
-  const workspaceNarrow = () => {
-    const workspace = document.querySelector('[data-service-workspace]');
-    return workspace !== null && workspace.clientWidth <= 640;
-  };
-
-  const focusChoice = (id: string) => {
-    setPendingFocus({ id, detail: false });
-  };
-
-  const focusDetail = (id: string) => {
-    setPendingFocus({ id, detail: true });
-  };
-
+  const focusChoice = (id: string) => setPendingFocus({ id, detail: false });
+  const focusDetail = (id: string) => setPendingFocus({ id, detail: true });
   const serviceRow = (backend: BackendRow, selected: boolean) => {
     const view = backendView(backend);
-    const showShort = view.status.tone === 'warning' || view.status.key === 'backendCredentialUnknown';
+    const brand = t(backend.labelKey);
+    const abnormal = view.status.tone === 'warning' || view.status.tone === 'error';
     return h(
       'div',
       {
@@ -72,73 +58,75 @@ export function createServiceRenderers({
         'data-selected': selected ? 'true' : 'false',
       },
       h(
-        'button',
-        {
-          type: 'button',
-          className: 'dshws-service-select',
-          'data-service-choice': backend.id,
-          'aria-pressed': selected ? 'true' : 'false',
-          'aria-controls': view.detailId,
-          ref: (node: HTMLElement | null) => {
-            if (node === null) focusNodes.choice.delete(backend.id);
-            else focusNodes.choice.set(backend.id, node);
-          },
-          onClick: () => {
-            setSelectedId(backend.id);
-            setDrill(true);
-            if (workspaceNarrow()) focusDetail(backend.id);
-          },
-          onKeyDown: (event: { key: string; preventDefault: () => void }) => {
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-            event.preventDefault();
-            const ids = serviceOrder.filter((id) => BACKENDS.some((candidate) => candidate.id === id));
-            const index = ids.indexOf(backend.id);
-            const next = ids[event.key === 'ArrowDown' ? Math.min(ids.length - 1, index + 1) : Math.max(0, index - 1)];
-            if (next === undefined) return;
-            setSelectedId(next);
-            setDrill(true);
-            if (workspaceNarrow()) focusDetail(next);
-            else focusChoice(next);
-          },
-        },
+        'div',
+        { className: 'dshws-service-copy' },
         h(
-          'span',
-          { className: 'dshws-service-nameblock' },
-          h('span', { className: 'dshws-service-name' }, t(backend.labelKey)),
-          showShort
-            ? h('span', { className: `dshws-service-row-status dshws-service-row-status-${view.status.tone}` }, view.status.text)
-            : null,
+          'button',
+          {
+            type: 'button',
+            className: 'dshws-service-select',
+            'data-service-choice': backend.id,
+            'aria-pressed': selected ? 'true' : 'false',
+            'aria-controls': view.detailId,
+            title: view.status.text,
+            ref: (node: HTMLElement | null) => {
+              if (node === null) focusNodes.choice.delete(backend.id);
+              else focusNodes.choice.set(backend.id, node);
+            },
+            onClick: () => {
+              setSelectedId(backend.id);
+              setDrill(true);
+              focusDetail(backend.id);
+            },
+            onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+              event.preventDefault();
+              const ids = serviceOrder.filter((id) => BACKENDS.some((candidate) => candidate.id === id));
+              const index = ids.indexOf(backend.id);
+              const next = ids[event.key === 'ArrowDown' ? Math.min(ids.length - 1, index + 1) : Math.max(0, index - 1)];
+              if (next === undefined) return;
+              setSelectedId(next);
+              focusChoice(next);
+            },
+          },
+          h('span', { className: 'dshws-service-nameblock' }, h('span', { className: 'dshws-service-name' }, brand)),
         ),
-        h(
-          'span',
-          { className: 'dshws-row-arrow', 'aria-hidden': 'true' },
-          h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron dshws-chevron-right' }),
-        ),
+        abnormal
+          ? h(
+              'span',
+              {
+                className:
+                  view.status.tone === 'error'
+                    ? 'dshws-service-note dshws-service-meta-error'
+                    : view.status.tone === 'warning'
+                      ? 'dshws-service-note dshws-service-meta-warn'
+                      : 'dshws-service-note',
+              },
+              view.status.text,
+            )
+          : null,
       ),
       h('span', { id: view.statusId, className: 'dshws-sr-only', role: 'status', 'aria-live': 'polite' }, view.status.text),
-      h(UI.Switch, {
-        checked: draft.field(backend.toggleKey).value === true,
-        showLabel: false,
-        label: t('enableBackend', { name: t(backend.labelKey) }),
-        disabled,
-        describedBy: view.statusId,
-        onChange: (next) => {
-          draft.edit(backend.toggleKey, next);
-        },
-      }),
+      h(
+        'span',
+        { className: 'dshws-service-row-switch' },
+        h(UI.Switch, {
+          checked: draft.field(backend.toggleKey).value === true,
+          showLabel: false,
+          label: t('enableBackend', { name: brand }),
+          disabled,
+          describedBy: view.statusId,
+          onChange: (next: boolean) => {
+            draft.edit(backend.toggleKey, next);
+          },
+        }),
+      ),
     );
   };
-
   const serviceDetail = (backend: BackendRow) => {
     const view = backendView(backend);
     const brand = t(backend.labelKey);
-    const shownStatus =
-      view.status.key === 'backendEnabledUnverified'
-        ? t('backendEnabled')
-        : view.status.key === 'backendPending'
-          ? t('backendPending')
-          : view.status.text;
-    const keylessLabel = backend.keyKind === 'optional' ? t('backendKeylessSupported') : view.status.text;
+    const orderedCommon = view.mainRows;
     return h(
       'div',
       {
@@ -178,65 +166,49 @@ export function createServiceRenderers({
             'div',
             { className: 'dshws-detail-title-row' },
             h('h3', { className: 'dshws-detail-title' }, brand),
-            view.status.key === 'backendKeylessExact'
-              ? h('span', { className: 'dshws-detail-keyless' }, keylessLabel)
-              : h(
-                  'span',
-                  { className: `dshws-status dshws-status-${view.status.tone}` },
-                  view.status.dot === null ? null : h(UI.StateDot, { state: view.status.dot, size: 8 }),
-                  shownStatus,
-                ),
+            view.status.tone === 'warning' || view.status.tone === 'error'
+              ? h('span', { className: `dshws-status dshws-status-${view.status.tone}` }, view.status.text)
+              : null,
           ),
+          h('p', { className: 'dshws-service-description' }, t(backend.descKey)),
         ),
       ),
-      h('p', { className: 'dshws-service-description' }, t(backend.descKey)),
-      backend.refKey !== null
+      view.targets.length > 0 ? h('div', { className: 'dshws-verify-section' }, backendActions(backend, view.targets, view.unsaved)) : null,
+      view.mainCredentials
         ? h(
-            'p',
-            { className: 'dshws-service-hint' },
-            t(backend.keyKind === 'optional' && !backendConfigured(backend) ? 'backendIpLimitedHint' : 'accountBillingHint'),
+            'section',
+            { className: 'dshws-section-block', 'aria-label': t('serviceKeysSection') },
+            h('h4', { className: 'dshws-block-title' }, t('serviceKeysSection')),
+            credentialBlock(backend, view.referenceRow),
           )
         : null,
-      view.mainCredentials ? credentialBlock(backend, view.referenceRow) : null,
-      backendActions(backend, view.targets, view.unsaved),
-      ...view.mainRows.map((row) => fieldNode(row, brand)),
-      view.advancedRows.length === 0 && (!view.referenceRow || view.mainCredentials)
-        ? null
-        : h(
+      orderedCommon.length > 0
+        ? h(
+            'section',
+            { className: 'dshws-section-block', 'aria-label': t('serviceCapabilitiesSection') },
+            h('h4', { className: 'dshws-block-title' }, t('serviceCapabilitiesSection')),
+            ...orderedCommon.map((row) => fieldNode(row, brand)),
+          )
+        : null,
+      view.referenceRow !== undefined || view.advancedRows.length > 0
+        ? h(
             'div',
             { className: 'dshws-service-advanced', 'data-service-advanced': backend.id },
             h(
-              'button',
+              UI.Disclosure,
               {
-                type: 'button',
-                className: 'dshws-subtle-toggle',
-                'data-service-advanced-toggle': backend.id,
-                'aria-expanded': view.advanced,
-                'aria-controls': view.advancedId,
-                onClick: () => setAdvancedOpen((current) => ({ ...current, [backend.id]: current[backend.id] !== true })),
+                open: view.advanced,
+                onOpenChange: (next: boolean) => setAdvancedOpen((current) => ({ ...current, [backend.id]: next })),
+                panelId: view.advancedId,
+                triggerAttrs: { 'data-service-advanced-toggle': backend.id },
+                trigger: h('span', null, t(view.referenceRow && !view.mainCredentials ? 'serviceKeysAndParameters' : 'serviceAdvanced')),
               },
-              h('span', {}, t(view.referenceRow && !view.mainCredentials ? 'serviceKeysAndParameters' : 'serviceAdvanced')),
-              h(UI.IconChevronDownOutlineRegular, { size: 14, className: 'dshws-chevron' }),
+              view.referenceRow === undefined ? null : fieldNode(view.referenceRow, brand),
+              ...view.advancedRows.map((row) => fieldNode(row, brand)),
+              view.mainCredentials ? null : credentialBlock(backend, view.referenceRow),
             ),
-            h(
-              'div',
-              {
-                id: view.advancedId,
-                className: 'dshws-subgroup',
-                'data-service-advanced-panel': backend.id,
-                'data-open': view.advanced ? 'true' : 'false',
-                'aria-hidden': view.advanced ? undefined : true,
-                inert: view.advanced ? undefined : true,
-              },
-              h(
-                'div',
-                { className: 'dshws-subgroup-inner' },
-                view.referenceRow === undefined ? null : fieldNode(view.referenceRow, brand),
-                ...view.advancedRows.map((row) => fieldNode(row, brand)),
-                !view.mainCredentials && view.referenceRow !== undefined ? credentialBlock(backend, view.referenceRow) : null,
-              ),
-            ),
-          ),
+          )
+        : null,
       view.message === undefined
         ? null
         : h(
@@ -251,19 +223,16 @@ export function createServiceRenderers({
           ),
     );
   };
-
   const services = () => {
     const ordered = serviceOrder
       .map((id) => BACKENDS.find((backend) => backend.id === id))
       .filter((backend): backend is BackendRow => backend !== undefined);
     const enabledCount = ordered.filter((backend) => draft.field(backend.toggleKey).value === true).length;
     const selected =
-      ordered.find((backend) => backend.id === selectedId) ??
-      ordered.find((backend) => draft.field(backend.toggleKey).value === true) ??
-      ordered[0];
+      ordered.find((backend) => backend.id === selectedId) ?? ordered.find((backend) => backend.id === 'tavily') ?? ordered[0];
     return h(
       'section',
-      { key: 'services', className: 'dshws-services', 'data-card': 'backends' },
+      { key: 'services', className: 'dshws-services-section', 'data-card': 'backends' },
       h(
         'div',
         { className: 'dshws-services-head' },
@@ -282,6 +251,5 @@ export function createServiceRenderers({
       ),
     );
   };
-
   return { services };
 }

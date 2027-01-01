@@ -7,7 +7,10 @@ export type RenderNode = unknown;
 export interface HostProps {
   readonly [name: string]: unknown;
   onChange?: (...args: never[]) => unknown;
-  onClick?: () => void;
+  onClick?: (event: {
+    currentTarget?: { getBoundingClientRect(): { bottom: number; top?: number; left: number; right: number } };
+    stopPropagation(): void;
+  }) => void;
   onClose?: () => void;
   onEdit?: (...args: never[]) => unknown;
   onReset?: () => void;
@@ -20,6 +23,7 @@ export interface HostReact {
   useState<Value>(initial: Value | (() => Value)): [Value, (next: Value | ((previous: Value) => Value)) => void];
   useCallback<Callback>(callback: Callback, dependencies?: unknown[]): Callback;
   useEffect(effect: () => unknown, dependencies?: unknown[]): void;
+  useRef?<Value>(initial: Value): { current: Value };
 }
 
 export type HostPrimitive = (props: HostProps) => RenderNode;
@@ -27,12 +31,12 @@ export type HostPrimitives = Record<
   | 'Button'
   | 'Checkbox'
   | 'ChoiceGroup'
+  | 'Disclosure'
   | 'IconChevronDownOutlineRegular'
   | 'SegmentedControl'
   | 'SettingsForm'
   | 'SettingsSecretField'
   | 'SettingsValueField'
-  | 'StateDot'
   | 'Switch',
   HostPrimitive
 >;
