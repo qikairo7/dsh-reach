@@ -33,7 +33,7 @@
 - 发版前同时触发 `release-explore.yml`（也可手动或每周定时触发）：由 LLM 在隔离宿主与网络 fixture 环境中扮演真实 QA 探索设置页与工具调用流程，输出 `REPORT.md` 和 trace 到 artifact 与 Step Summary，供发版前集中修复，不单独阻断发布。
 - 当前手写代码文件最大行数见下节。
 
-补充说明：自动代码审查分为两类非门禁辅助产物——`pr-review.yml` 汇总 CI 检查状态并上传 HTML 审查卡片 artifact；`ocr-review.yml` 按 OpenCodeReview 官方推荐固定版本 composite action（`v1.15.7`）产出 PR 行内建议、汇总评论和原始 JSON artifact。两者均只提供审查参考与产物，不作为分支保护必过检查，也不阻断自动合并。`eval-llm.yml` 在主干工具定义变更与每日定时自动运行，使用 `ANTDIGITAL_API_KEY`、`ANTDIGITAL_BASE_URL`、`ANTDIGITAL_MODEL` 配置的模型做真实工具调用评测。
+补充说明：非门禁辅助产物保留 `pr-review.yml`，汇总 CI 检查状态并上传 HTML 审查卡片 artifact；代码审核由维护者在本地完成。该产物只提供审查参考，不作为分支保护必过检查，也不阻断自动合并。`eval-llm.yml` 在主干工具定义变更与每日定时自动运行，使用 `ANTDIGITAL_API_KEY`、`ANTDIGITAL_BASE_URL`、`ANTDIGITAL_MODEL` 配置的模型做真实工具调用评测。
 
 ## 当前门槛
 
