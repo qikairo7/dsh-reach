@@ -68,7 +68,6 @@ async function main() {
         'desktop',
         '--max-steps',
         '25',
-        '--ai-trace',
         '--output',
         '.e2e/release-explore/runs',
       ],
