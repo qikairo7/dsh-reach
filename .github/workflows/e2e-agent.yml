@@ -90,15 +90,19 @@ jobs:
           DSH_HOST_VERSION: 0.4.1-alpha.1
         run: |
           set -euo pipefail
-          prefix="$(cygpath -u "$RUNNER_TEMP")/dsh-host"
+          prefix_win="$RUNNER_TEMP\\dsh-host"
+          prefix="$(cygpath -u "$prefix_win")"
           npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$DSH_HOST_VERSION"
-          echo "$prefix" >> "$GITHUB_PATH"
+          test -f "$prefix/dsh.cmd"
+          echo "$prefix_win" >> "$GITHUB_PATH"
       - name: Run full desktop and logic E2E
+        shell: bash
         env:
           CI: 'true'
           DSH_LOCAL_E2E: '1'
         run: node scripts/e2e-run.ts --target logic --workers 2
       - name: Run full desktop UI E2E
+        shell: bash
         env:
           CI: 'true'
           DSH_LOCAL_E2E: '1'
