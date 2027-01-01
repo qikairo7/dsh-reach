@@ -75,26 +75,12 @@ export const RULE_MANIFEST: readonly RuleSpec[] = [
   {
     id: 'manifest-consistency',
     title: '规则清单与执行器锚点一致',
-    summary: 'AGENTS.md 的规则区块与 rule-manifest.json 由清单生成，每条规则的执行器位置与锚点必须真实存在。',
+    summary: 'docs/rule-manifest.json 由规则清单生成，每条规则的执行器位置与锚点必须真实存在。',
     enforcement: 'check',
     location: 'scripts/check-rules.ts',
     anchor: 'ruleManifestProblems',
   },
 ] as const;
-
-export const MANIFEST_BLOCK_START = '<!-- RULE_MANIFEST:BEGIN -->';
-export const MANIFEST_BLOCK_END = '<!-- RULE_MANIFEST:END -->';
-
-export function renderManifestBlock(): string {
-  const rows = RULE_MANIFEST.map((rule) => `| ${rule.id} | ${rule.title} | ${rule.enforcement} | \`${rule.location}\` | ${rule.summary} |`);
-  return [
-    MANIFEST_BLOCK_START,
-    '| ID | 规则 | 执行层 | 执行器 | 行为承诺 |',
-    '| --- | --- | --- | --- | --- |',
-    ...rows,
-    MANIFEST_BLOCK_END,
-  ].join('\n');
-}
 
 export function renderManifestJson(): string {
   return JSON.stringify(RULE_MANIFEST, null, 2) + '\n';

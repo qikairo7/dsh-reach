@@ -1,33 +1,48 @@
 # 贡献指南
 
-什么时候读本文：在本仓库搭建环境、运行检查、提交 PR 或发布前阅读本文。
+什么时候读本文：在本仓库搭建环境、运行检查、提交 PR 或准备发布前阅读本文。
 
 ## 环境要求
 
-- 使用 `.node-version` 指定的 Node.js 版本和 `packageManager` 字段声明的 pnpm。
-- 运行 `pnpm install --frozen-lockfile` 安装依赖。仓库默认不安装 Git 本地提交钩子，如需手动安装可执行 `pnpm hooks:install`。
+- 使用 `.node-version` 指定的 Node.js 版本和 `package.json` 的 `packageManager` 字段声明的 pnpm。
+- 运行 `pnpm install --frozen-lockfile` 安装依赖。仓库默认不自动安装 Git 本地提交钩子，需要提前反馈时可运行 `pnpm hooks:install`。提交钩子只是本地辅助，质量结论仍以实际运行的检查脚本和远端 CI 结果为准。
 
 ## 本地开发命令
 
-- `pnpm build`：构建服务端与客户端产物并检查产物预算。
-- `pnpm lint`：运行 oxlint（含 `config/oxlint-contracts.mjs` 契约插件）与自定义静态规范。
-- `pnpm exec tsc --noEmit -p tsconfig.server.json` 与 `-p tsconfig.client.json`：类型检查。
-- `pnpm docs:generate`：从 `src/settings.ts`、README 和发布说明生成文档。
+- `pnpm quick`：快速运行类型检查、静态规范和 lint。
+- `pnpm check`：综合运行类型、静态规范、lint、文档、格式、零注释、AEL 契约、TLA 模型、构建与包检查，不包含 E2E 行为测试。
+- `pnpm build`：构建服务端与客户端产物，检查入口、源码与产物对应关系及体积预算。
+- `pnpm check:types`：分别检查服务端与客户端 TypeScript 配置。
+- `pnpm lint`：运行 oxlint，包括 `config/oxlint-contracts.mjs` 契约插件。
+- `pnpm check:standards`：运行自定义静态规范、E2E 收集规则、宿主兼容声明、拓扑、规则清单与 knip 依赖及文件检查。
+- `pnpm format:check` 与 `pnpm check:comments`：检查格式与生成规范中的零注释约定。
+- `pnpm docs:generate`：从设置定义、README 源数据、依赖和工程门槛来源更新对应生成文档。
+- `node scripts/check-rules.ts --write` 只更新 `docs/rule-manifest.json`，`pnpm check:rules` 校验清单、执行器锚点与 oxlint 启用状态。
 
-本机不整包运行全量 E2E。如需在本机复现某个具体场景，可指定单个测试文件运行（例如 `node scripts/e2e-run.ts --target logic --workers 1 tests/web-search-integration.e2e.ts`）；不传测试文件参数的全量运行会被 `scripts/e2e-run.ts` 拒绝（退出码 78）。
+## 局部行为验证
 
-## 测试哲学与集成验证
+本机优先从公开工具、宿主或浏览器验证具体改动。逻辑集成从 `logic` 目标运行，桌面设置与批注流程从 `desktop` 目标运行。下面两个命令分别覆盖搜索公开接口与真实设置页保存流程。
 
-- 不写单元测试，不追求覆盖率百分比指标；测试聚焦用户可观察的行为：公开工具集成（`web_search`、`web_fetch`）、安全隔离边界、真实浏览器中的设置页与工具调用流程。
-- 测试只通过公开入口（挂载插件后调用公开工具，或浏览器 UI）验证，不 import 内部模块；脚本行为通过子进程 CLI 验证退出码与公开输出。
-- 需要针对性验证测试是否能抓出真实回归时，可选运行 `pnpm prove-fix`，但不作为任何合并的强制前置条件。
+- `pnpm e2e --target logic --workers 1 tests/web-search-integration.e2e.ts`
+- `pnpm e2e --target desktop --workers 1 tests/settings-main-flow.e2e.ts`
+
+桌面流程需要可用的 DSH 宿主（在 `PATH` 中提供 `dsh`，或通过 `DSH_BIN` 指定入口）及 Chromium，可在仓库环境运行 `pnpm exec e2e-web install chromium` 安装浏览器。逻辑套件现有的详细入口见根目录 [开发地图](./AGENTS.md)，覆盖抓取、安全边界、会话缓存、来源批注和发布契约。
+
+`scripts/e2e-run.ts` 默认只放行指定测试文件或 `--grep`、`--tag` 等定向筛选。未指定筛选的本地全量运行返回退出码 78，完整逻辑与桌面套件由发版前 `publish.yml` 触发 `e2e-agent.yml` 的 `full=true` 并在真实隔离宿主中执行。
+
+## 测试原则
+
+- 不设覆盖率百分比硬门槛，也不写单元测试。测试聚焦用户可观察行为：`web_search`、`web_fetch` 的公开协议与降级结果、凭据和私网隔离、真实浏览器中的设置与批注流程。
+- 测试通过公开入口验证，从挂载的插件、宿主工具或浏览器交互进入。脚本行为通过子进程 CLI 核对退出码与公开输出。
+- 需要确认某项关键测试能抓住具体回归时，可运行 `pnpm prove-fix` 做针对性反向验证，不作为合并的固定前置条件。
 
 ## 宿主兼容性
 
-宿主版本范围与 peerDependencies 由 `config/compatibility.ts`、`scripts/check-compatibility.ts` 与 `docs/compatibility.md` 统一维护；调整版本区间前先核对声明与兼容矩阵工作流，运行 `node scripts/check-compatibility.ts` 验证。
+宿主版本范围与 `peerDependencies` 由 `config/compatibility.ts`、`scripts/check-compatibility.ts` 与 `docs/compatibility.md` 统一维护。调整版本区间前先核对声明与兼容矩阵工作流，再用 `node scripts/check-compatibility.ts` 验证声明和文档一致，`node scripts/check-compatibility.ts --matrix` 可查看 CI 目标版本。
 
-## PR 与自动合并
+## PR 与发布
 
-- 提交标题使用中文、保持聚焦，不加 AI 署名。
-- 每个 PR 开启 GitHub 原生自动合并：必过检查（`check`、`agent-e2e`、`integration-behavior`、`qa-security`）全绿后自动 squash 合入 `main` 并删除分支，无需维护者口头批准。
-- 全量 E2E 只在发版前由 `publish.yml` 自动触发远端 `e2e-agent.yml`（`full=true`）并核验 `Full E2E verified` 步骤通过后继续发布；发版前同时触发非确定性的 `release-explore.yml`（LLM 模拟 QA 探索真实宿主行为），产出报告供发版前清理问题，探索报告本身不单独卡死发布。
+- 开启 PR 或更新提交后，`.github/workflows/auto-merge.yml` 会向 GitHub 请求启用原生 squash 自动合并。仓库工作流定义的 PR 检查作业包括 `check`、`agent-e2e`、`host-compatibility` 和 `qa-security`，实际必过项、分支保护及是否已完成自动合并以 GitHub 当前状态为准。
+- 发布前，`publish.yml` 先核对目标提交与 `main` 的完整 E2E 成功记录与 `Full E2E verified` 步骤，缺少时触发远端 `e2e-agent.yml` 的 `full=true` 并等待成功，再继续发布流程。
+- 发布同时尝试触发 `release-explore.yml`，由模型在隔离宿主中探索设置页与工具流程并产出报告。探索为非阻断参考，失败不单独中止发布。
+- 工程门槛、各工作流职责与辅助审查产物见 [工程维护](./docs/engineering.md)。

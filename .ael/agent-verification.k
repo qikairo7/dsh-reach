@@ -122,13 +122,13 @@ impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
 
 ael.Invariant("manifest_consistency_rule_bindings") {
     title = "Rule manifest matches executable checks"
-    statement = "Rules declared in config/rule-manifest.ts stay synchronized with AGENTS.md and docs/rule-manifest.json, and every rule maps to an existing enforcement anchor."
+    statement = "Rules declared in config/rule-manifest.ts stay synchronized with docs/rule-manifest.json, and every rule maps to an existing enforcement anchor."
     category = "consistency"
     scope = [ref.component("repository_scripts")]
 }
 
 impl.Bind(ref.invariant("manifest_consistency_rule_bindings")) {
     verified_by = [
-        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Runs the rule-manifest check and oxlint contract plugin in isolated fixtures.")
+        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Runs rule-manifest checks and the oxlint contract plugin in isolated fixtures without rewriting AGENTS.md.")
     ]
 }

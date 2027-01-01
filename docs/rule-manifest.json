@@ -66,7 +66,7 @@
   {
     "id": "manifest-consistency",
     "title": "规则清单与执行器锚点一致",
-    "summary": "AGENTS.md 的规则区块与 rule-manifest.json 由清单生成，每条规则的执行器位置与锚点必须真实存在。",
+    "summary": "docs/rule-manifest.json 由规则清单生成，每条规则的执行器位置与锚点必须真实存在。",
     "enforcement": "check",
     "location": "scripts/check-rules.ts",
     "anchor": "ruleManifestProblems"
