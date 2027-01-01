@@ -33,6 +33,15 @@ jobs:
       - name: Install Chromium
         shell: bash
         run: pnpm exec e2e-web install chromium
+      - name: Install DSH host for isolated desktop sessions
+        shell: bash
+        env:
+          DSH_HOST_VERSION: 0.4.1-alpha.1
+        run: |
+          set -euo pipefail
+          prefix="$(cygpath -u "$RUNNER_TEMP")/dsh-host"
+          npm install --prefer-online --global --prefix "$prefix" --no-audit --no-fund "@deepseek-ai/dsh@$DSH_HOST_VERSION"
+          echo "$prefix" >> "$GITHUB_PATH"
       - name: Run non-deterministic release exploration (report only)
         id: explore
         continue-on-error: true
