@@ -88,7 +88,7 @@
     "invariant.manifest_consistency_rule_bindings": {
       "verifier_files": {
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "57b8facbbb1a23abcbb08d10eb769dda88728cde9b678ef2e44ff7560ef474b7"
+          "content_hash": "f77d58be34a080ce9c5e6ba55624d0e7a4030f47c5f898b93020785753f3b905"
         }
       }
     },
@@ -160,7 +160,7 @@
           "content_hash": "ccd2d04748e8a0dd92fa5760b2dae0fc336898db7e0fbd21bd7beca9d5f99988"
         },
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "57b8facbbb1a23abcbb08d10eb769dda88728cde9b678ef2e44ff7560ef474b7"
+          "content_hash": "f77d58be34a080ce9c5e6ba55624d0e7a4030f47c5f898b93020785753f3b905"
         },
         "tests/web-search-integration.e2e.ts": {
           "content_hash": "037af90d0a6ae3b5b0f9b61ee4613778d9c58afc886b89b9375a2247114e7574"

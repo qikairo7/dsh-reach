@@ -1,6 +1,6 @@
 function isAgentInstruction(normalized: string): boolean {
   const base = normalized.split('/').at(-1) ?? '';
-  if (base === 'CLAUDE.md' || base === 'GEMINI.md' || base === 'AGENTS.md') return base !== 'AGENTS.md';
+  if (base === 'CLAUDE.md' || base === 'GEMINI.md' || base === 'AGENTS.md') return true;
   return false;
 }
 
