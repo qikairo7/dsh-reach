@@ -7,6 +7,9 @@
 - `.github/workflows/auto-merge.yml` 在 PR 打开、更新、重新打开或转为可评审时运行 `gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto`，向 GitHub 请求启用原生 squash 自动合并。
 - 仓库文件只能证明该工作流存在。原生自动合并是否启用、分支保护要求哪些必过检查、是否要求分支同步或人工批准，均以 GitHub 当前远端设置和检查结果为准。
 - `auto-merge.yml` 只负责发出原生自动合并请求。仓库的确定性检查负责验证质量，合并动作由 GitHub 按实际保护规则执行。
+- 仓库治理要求使用短生命周期分支与小批量变更，每个独立改动意图在分支内保留为单独、可审查的提交，主干只使用 squash 合并。
+- 分支保持与目标分支兼容，合并前复核目标基线；仅在存在冲突或实质偏离时同步目标分支，已推送的共享历史不得强制改写。
+- 提交发生实质变化后须重新运行受影响验证，合并以当前提交的验证结果为准。
 
 ## 本地可见的检查作业
 
@@ -47,6 +50,8 @@
 
 ## 当前门槛
 
-每个手写代码文件最多 500 行。第 501 行会被 `pnpm check:standards` 拒绝。
+源码零注释由 `pnpm check:comments` 硬门禁检查。
+
+Git 已跟踪及未忽略文件中，后缀符合 `scripts/check-standards.ts` 检查范围的文件（JavaScript/TypeScript 及其 `c`、`m`、`x` 变体，以及 CSS、HTML、Shell、PowerShell、Python、K、YAML、TOML、JSON）最多 500 行，按完整物理行计数；第 501 行会被 `pnpm check:standards` 拒绝，`pnpm-lock.yaml` 与 `tests/web-corpus.json` 除外。具体范围与例外以检查器为准；该门槛与变更 diff 行数无关，接近上限应按职责拆分，禁止压行。
 
 自动化质量门槛以静态 Lint、类型检查、契约一致性与公开接口/集成行为测试为准，不设行数覆盖率百分比硬门槛，不以覆盖率百分比代替用户行为验证。
