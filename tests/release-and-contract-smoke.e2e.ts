@@ -6,6 +6,8 @@ import { expect, test } from 'e2e';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const VERIFY_TARBALL = join(ROOT, 'scripts/verify-tarball.ts');
+const OXLINT_BIN = join(ROOT, 'node_modules/oxlint/bin/oxlint');
+const OXLINT_CONFIG = join(ROOT, '.oxlintrc.json');
 const RULE_FIXTURE_FILES = [
   'scripts/check-rules.ts',
   'config/rule-manifest.ts',
@@ -15,6 +17,15 @@ const RULE_FIXTURE_FILES = [
   'tests/security-boundaries.e2e.ts',
   'tests/session-and-state.e2e.ts',
 ] as const;
+
+function runOxlint(file: string) {
+  return spawnSync(process.execPath, [OXLINT_BIN, '--config', OXLINT_CONFIG, '--no-ignore', '--format', 'json', file], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 20_000,
+    windowsHide: true,
+  });
+}
 
 function createRuleFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-rule-manifest-'));
@@ -123,24 +134,42 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
     }
   });
 
-  test('契约 oxlint 规则真实拦截单元测试框架与内部模块导入', () => {
+  test('oxlint 精确拦截契约违规与四类冗余写法', () => {
     mkdirSync(join(ROOT, '.e2e'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.e2e', 'tests-'));
     try {
       const bad = join(dir, 'bad.e2e.ts');
       writeFileSync(
         bad,
-        "import { test } from 'node:test';\nimport { foo } from '../src/internal.ts';\ntest('bad', () => { void foo; });\n",
+        "import { test } from 'node:test';\nimport { foo } from '../src/internal.ts';\ntest('bad', () => { void foo; });\nexport const label = 'a' + 'b';\nexport const normalize = (flag: boolean): boolean => flag ? true : false;\nexport function choose(first: boolean, second: boolean): number {\n  if (first) return 1;\n  else {\n    if (second) return 2;\n  }\n  return 0;\n}\nexport function identity<T extends unknown>(value: T): T { return value; }\n",
       );
-      const oxlintBin = join(ROOT, 'node_modules/oxlint/bin/oxlint');
-      const r = spawnSync(process.execPath, [oxlintBin, '--config', join(ROOT, '.oxlintrc.json'), '--no-ignore', bad], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 20_000,
-        windowsHide: true,
-      });
-      expect(r.status, r.stdout + r.stderr).not.toBe(0);
-      expect(r.stdout + r.stderr).toContain('no-unit-tests');
+      const r = runOxlint(bad);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      const diagnostics = (JSON.parse(r.stdout) as { diagnostics: Array<{ code: string }> }).diagnostics.map((item) => item.code);
+      expect(diagnostics.sort()).toEqual([
+        'dsh-contract(no-unit-tests)',
+        'dsh-contract(no-unit-tests)',
+        'eslint(no-lonely-if)',
+        'eslint(no-unneeded-ternary)',
+        'eslint(no-useless-concat)',
+        'typescript(no-unnecessary-type-constraint)',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('oxlint 放行四类冗余写法的正常对照', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ai-redundancy-'));
+    try {
+      const control = join(dir, 'normal-control.ts');
+      writeFileSync(
+        control,
+        "export const label = 'ab';\nexport const normalize = (flag: boolean): boolean => Boolean(flag);\nexport function choose(first: boolean, second: boolean): number {\n  if (first) return 1;\n  if (second) return 2;\n  return 0;\n}\nexport function identity<T>(value: T): T { return value; }\n",
+      );
+      const r = runOxlint(control);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect((JSON.parse(r.stdout) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

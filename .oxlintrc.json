@@ -13,7 +13,11 @@
     "no-var": "error",
     "prefer-const": "error",
     "eqeqeq": ["error", "smart"],
+    "no-unneeded-ternary": "error",
+    "no-useless-concat": "error",
+    "no-lonely-if": "error",
     "typescript/no-explicit-any": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
     "max-depth": ["error", 5],
     "no-unused-vars": [
       "error",
