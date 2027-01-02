@@ -134,7 +134,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4 || ~3.20.2-alpha.4",
-    "entities": "9.0.0",
+    "entities": "9.0.1",
     "parse5": "8.1.1"
   },
   "devDependencies": {
@@ -151,10 +151,10 @@
     "@e2e-dev/web": "0.18.0-beta.2",
     "@jridgewell/trace-mapping": "0.3.31",
     "@types/node": "26.6.12",
-    "@types/react": "19.2.14",
+    "@types/react": "19.3.4",
     "@types/semver": "7.8.0",
     "@ui-sdk/core": "0.1.0-beta.26",
-    "ai": "7.1.22",
+    "ai": "7.1.23",
     "conventional-commits-parser": "7.1.6",
     "e2e": "0.27.0-beta.2",
     "fast-check": "5.0.1",
@@ -166,7 +166,7 @@
     "react": "19.3.1",
     "rolldown": "1.6.0",
     "semver": "7.8.6",
-    "tla": "0.0.35",
+    "tla": "0.0.37",
     "tsdown": "0.23.13",
     "typescript": "7.1.2",
     "yaml": "2.9.1"

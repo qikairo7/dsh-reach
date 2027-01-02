@@ -9,7 +9,7 @@
 [插件入口](../src/index.ts)和[正文清洗](../src/clean.ts)会加载这些包。升级后检查设置校验、特殊字符、链接和表格。
 
 - [`@deepseek-ai/schemastery`](https://www.npmjs.com/package/@deepseek-ai/schemastery) `3.21.0`（MIT）。在插件入口定义设置结构和校验规则。声明范围为 `>=3.18.1-rc.1 <4 || ~3.20.2-alpha.4`。
-- [`entities`](https://www.npmjs.com/package/entities) `9.0.0`（BSD-2-Clause）。解码正文和链接中的 HTML 实体，重建表格时转义单元格文本。
+- [`entities`](https://www.npmjs.com/package/entities) `9.0.1`（BSD-2-Clause）。解码正文和链接中的 HTML 实体，重建表格时转义单元格文本。
 - [`parse5`](https://www.npmjs.com/package/parse5) `8.1.1`（MIT）。在本机解析 GitHub 源文件和 X 页面，不执行脚本或加载子资源。
 
 ## 宿主接口
@@ -36,10 +36,10 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`@e2e-dev/web`](https://www.npmjs.com/package/@e2e-dev/web) `0.18.0-beta.2`（Apache-2.0）。在隔离的宿主网页中执行交互测试。
 - [`@jridgewell/trace-mapping`](https://www.npmjs.com/package/@jridgewell/trace-mapping) `0.3.31`（MIT）。通过源码映射把覆盖率记录定位到 TypeScript 源文件。
 - [`@types/node`](https://www.npmjs.com/package/@types/node) `26.6.12`（MIT）。为 Node.js 内置接口提供类型声明。
-- [`@types/react`](https://www.npmjs.com/package/@types/react) `19.2.14`（MIT）。为设置页的 React 组件调用提供类型声明，运行时不加载。
+- [`@types/react`](https://www.npmjs.com/package/@types/react) `19.3.4`（MIT）。为设置页的 React 组件调用提供类型声明，运行时不加载。
 - [`@types/semver`](https://www.npmjs.com/package/@types/semver) `7.8.0`（MIT）。为版本比较和范围判断提供类型声明。
 - [`@ui-sdk/core`](https://www.npmjs.com/package/@ui-sdk/core) `0.1.0-beta.26`（Apache-2.0）。提供开关、复选框、分段选择与输入的行为原语，随设置页打包。
-- [`ai`](https://www.npmjs.com/package/ai) `7.1.22`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
+- [`ai`](https://www.npmjs.com/package/ai) `7.1.23`（Apache-2.0）。在模型评测与审查脚本中调用模型。插件运行时不依赖它选源。
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
 - [`e2e`](https://www.npmjs.com/package/e2e) `0.27.0-beta.2`（Apache-2.0）。运行行为测试并汇总结果。
 - [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。生成多组输入，检查安全边界等行为在不同输入下是否成立。
@@ -51,7 +51,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`react`](https://www.npmjs.com/package/react) `19.3.1`（MIT）。开发时提供宿主 React 的类型与模块解析；发布包把 `react` 外部化，由宿主模块表提供。
 - [`rolldown`](https://www.npmjs.com/package/rolldown) `1.6.0`（MIT）。解析源码语法树，检查仓库工程约束。
 - [`semver`](https://www.npmjs.com/package/semver) `7.8.6`（ISC）。比较版本、判断兼容范围并计算发布版本。
-- [`tla`](https://www.npmjs.com/package/tla) `0.0.35`（MIT）。为状态与安全约束运行形式化模型检查。
+- [`tla`](https://www.npmjs.com/package/tla) `0.0.37`（MIT）。为状态与安全约束运行形式化模型检查。
 - [`tsdown`](https://www.npmjs.com/package/tsdown) `0.23.13`（MIT）。分别构建 Node.js 插件和浏览器设置页。
 - [`typescript`](https://www.npmjs.com/package/typescript) `7.1.2`（Apache-2.0）。检查插件、脚本和测试的类型。
 - [`yaml`](https://www.npmjs.com/package/yaml) `2.9.1`（ISC）。读取工作流、锁文件和测试宿主配置。
