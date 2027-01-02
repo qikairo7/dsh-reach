@@ -16,7 +16,7 @@
 
 ## 为什么合并与发布按确定性结果推进
 
-`.github/workflows/auto-merge.yml` 不启用自动合并、不执行合并，也不修改 PR 状态。它仅在 `workflow_run` 中固定检出可信 `main`，只读评估实时 PR 元数据、可信基准与精确 HEAD 的检查记录；若仍存在 pending 原生自动合并请求则保持阻断。PR 可编辑的 `pull_request` 工作流只提供正文校验等只读反馈，不能触发写入或授予合并资格。合并由维护者在核对分支保护与独立审查后手动执行原生 squash。模型审查或 PR 自述不能替代检查结果或人工授权。审查边界见 [REVIEW.md](../REVIEW.md)，核验入口与边界见 [工程维护](./engineering.md#合并工作流)。
+`.github/workflows/auto-merge.yml` 不启用自动合并、不执行合并，也不修改 PR 状态。该文件的 `pull_request` 事件只触发 `pr-feedback`，检出 PR base SHA 并只读校验正文，提供仅供参考的反馈，不能触发写入或授予合并资格。只有可信 `workflow_run` 才触发 `merge-readiness`，固定检出 `main`，只读评估实时 PR 元数据、可信基准与精确 HEAD 的检查记录；若仍存在 pending 原生自动合并请求则保持阻断。`pr-review.yml` 的 `pull_request` 反馈同样只读，其 `cards` 只在可信 `workflow_run` 或手动触发时汇总。合并由维护者在核对分支保护与独立审查后手动执行原生 squash。模型审查或 PR 自述不能替代检查结果或人工授权。审查边界见 [REVIEW.md](../REVIEW.md)，核验入口与边界见 [工程维护](./engineering.md#合并工作流)。
 
 包发布后无法简单撤回整个版本。如果标签、附件或注册表步骤部分失败，先核实已发布产物，再补齐缺失步骤，避免重复发布或覆盖已存在版本。恢复路径见 [工程维护](./engineering.md#发布前全量与探索验收) 与 [发布工作流](../.github/workflows/publish.yml)。
 
