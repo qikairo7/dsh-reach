@@ -349,10 +349,28 @@ export async function verifyLocal(commands: string[], check: CheckFactory): Prom
   const startedAt = Date.now();
   const verbose = process.env.DSH_VERIFICATION_VERBOSE === '1';
   if (!process.env.npm_execpath) throw new Error('Run through pnpm');
+  const planCount = commands.filter((command) => command === '--plan').length;
+  if (planCount > 1) throw new Error('Duplicate --plan');
+  const requested = planCount === 1 ? commands.filter((command) => command !== '--plan' && command !== '--') : commands;
+  if (planCount === 1) {
+    const parsed = parseCommands(requested, check);
+    const config = parseConfig(parsed);
+    const tasks = buildTasks(parsed, config);
+    console.log(
+      'verification-local-plan-v1 ' +
+        JSON.stringify({
+          version: 1,
+          concurrency: config.concurrency,
+          timeoutMs: config.timeoutMs,
+          tasks: tasks.map(({ id, script, dependencies, writes }) => ({ id, script, dependencies, writes })),
+        }),
+    );
+    return;
+  }
   const startedRevision = revision(cwd);
   const startedDirty = dirty(cwd);
   const startedDigest = workspaceDigest(cwd);
-  const parsed = parseCommands(commands, check);
+  const parsed = parseCommands(requested, check);
   let config: Config;
   let tasks: Task[];
   let runtime: ReturnType<typeof selectNodeRuntime>;
