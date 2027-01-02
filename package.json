@@ -99,6 +99,7 @@
     "pr:review": "node scripts/pr-review/pr-body.ts",
     "pr:readiness": "node scripts/pr-review/merge-gate.ts",
     "pr:ocr:verify": "node scripts/pr-review/ocr-manifest.ts",
+    "pr:auto-merge": "node scripts/pr-review/auto-merge.ts",
     "check:comments": "node scripts/check-no-comments.ts",
     "check:readme": "node scripts/check-readme.ts && node scripts/config-reference.ts --check && node scripts/dependency-reference.ts --check && node scripts/engineering-reference.ts --check && node scripts/check-wiki.ts",
     "check:wiki": "node scripts/config-reference.ts --check && node scripts/check-wiki.ts",

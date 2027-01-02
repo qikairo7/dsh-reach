@@ -18,6 +18,7 @@
 - `pnpm format:check` 与 `pnpm check:comments`：检查格式与生成规范中的零注释约定。
 - `pnpm docs:generate`：从设置定义、README 源数据、依赖和工程门槛来源更新对应生成文档。
 - `node scripts/check-rules.ts --write` 只更新 `docs/rule-manifest.json`，`pnpm check:rules` 校验清单、执行器锚点与 oxlint 启用状态。
+- `pnpm pr:auto-merge --repo <可信 main 检出> --pr <编号>`：运行本地分级合并入口，默认只读输出评估 JSON，可用 `--output <报告>` 保留报告。入口要求干净的本机 `main` 检出、GitHub `origin` 和已登录且获授权的 `gh`。R0 仅允许可信生成物在证明确定性生成且实时核验全部通过后，显式追加 `--apply` 执行受控写入。R1 仅评估独立有效真人审批资格，当前无论是否已有审批，`--apply` 都阻断，不执行写入。`GITHUB_ACTIONS=true` 时始终拒绝写入。
 
 ## 局部行为验证
 
@@ -49,7 +50,8 @@
 
 ## PR 与发布
 
-- `.github/workflows/auto-merge.yml` 不启用自动合并、不执行合并，也不修改 PR 状态。`pull_request` 事件只运行只读的 `pr-feedback`，检出 PR base SHA 并校验正文，输出仅供反馈，不能授予合并资格或触发写入；PR 可编辑的工作流定义不能代替可信评估。只有受监视工作流完成后的可信 `workflow_run` 才运行 `merge-readiness`，检出 `main` 并只读核对实时 PR 元数据、可信基准与精确 HEAD 的仓库检查作业 `check`、`agent-e2e`、`host-compatibility`、`qa-security`；若 PR 仍带 pending 原生自动合并请求，评估结果保持阻断。`pr-review.yml` 的 `pull_request` 反馈同样只读；实际必过项、分支保护、独立审查与人工确认以可信基准和 GitHub 当前状态为准，PR 自述不构成授权。
+- 合并采用分级规则。R0 仅限可证确定性生成且无害的范围，须通过确定性准入；只有显式 `--apply` 的本地受控写入可用。R1 只评估独立有效真人审批资格及确定性证据，资格要求未参与实现、具有仓库写权限的真实人员对当前精确 SHA 独立批准；由于 GitHub 未服务端强制审批存在撤回竞态，当前无论有无审批，`--apply` 都阻断。独立审批身份尚未配置，不能将资格评估表述为已配置独立身份或已完成服务端审批。R2/R3 阻断自动合并并走人工流程，不自动执行，R3 保留独立复核及主人在实施或合并前对当前范围的明确人工授权。原生自动合并保持关闭。
+- 分级合并写入只由本机可信 `main` 上的 `scripts/pr-review/auto-merge.ts` 显式执行，默认只读；当前仅 R0 可信生成物可在实时核验通过后通过显式 `--apply` 受控写入。它不是云端无人值守流程。GitHub Actions 保留 `merge-gate.ts` 只读资格评估，不授予任何写权限。`pull_request` 事件反馈仅供提示，PR 正文、模型自报、作者或提交签名无权批准。具体命令与边界见上文本地命令及 [工程维护](./docs/engineering.md#合并工作流)。
 - 发布前，`publish.yml` 先核对目标提交与 `main` 的完整 E2E 成功记录与 `Full E2E verified` 步骤，缺少时触发远端 `e2e-agent.yml` 的 `full=true` 并等待成功，再继续发布流程。
 - 发布同时尝试触发 `release-explore.yml`，由模型在隔离宿主中探索设置页与工具流程并产出报告。探索为非阻断参考，失败不单独中止发布。
 - 工程门槛、各工作流职责与辅助审查产物见 [工程维护](./docs/engineering.md)。

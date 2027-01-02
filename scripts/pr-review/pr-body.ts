@@ -2,6 +2,7 @@
 
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
   classifyRisk,
@@ -85,7 +86,7 @@ function uniqueSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort();
 }
 
-function decisionProblems(body: string, required: boolean): string[] {
+export function decisionProblems(body: string, required: boolean): string[] {
   const rows: string[][] = [];
   let inDecisions = false;
   let hasSection = false;
@@ -328,9 +329,11 @@ async function main(): Promise<void> {
   process.exitCode = decision === 'GREEN_POLICY' || decision === 'MANUAL_REVIEW' ? 0 : 1;
 }
 
-try {
-  await main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

@@ -35,7 +35,8 @@ export const RULE_MANIFEST: readonly RuleSpec[] = [
   {
     id: 'no-approval-bureaucracy',
     title: '禁止审批回执与旧自动绿区合并器',
-    summary: '禁止审批回执、旧自动绿区合并器与覆盖率门禁组件回流；路径风险分级仅用于只读提示和人工确认资格，不自动授权。',
+    summary:
+      '禁止审批回执、旧自动绿区合并器与覆盖率门禁组件回流。合并采用 R0/R1/R2/R3 分级，R0 仅限可证确定性生成的无害范围，当前仅可信生成物在实时核验全部通过后可显式 --apply 受控写入。R1 只评估独立有效真人审批资格及确定性证据，因 GitHub 未服务端强制审批存在撤回竞态且独立身份尚未配置，当前无论有无审批 --apply 始终阻断。R2/R3 阻断自动合并且不自动执行，R3 保留主人明确授权。分级写入仅由本机可信 main 显式运行 scripts/pr-review/auto-merge.ts，默认只读，GitHub Actions 保留只读资格评估，原生自动合并保持关闭；PR 正文、模型自报、作者或提交签名无权批准。',
     enforcement: 'lint',
     location: 'config/oxlint-contracts.mjs',
     anchor: 'no-approval-bureaucracy',
