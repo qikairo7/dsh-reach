@@ -5,6 +5,7 @@ function isAgentInstruction(normalized: string): boolean {
 }
 
 export const ROOT_AGENTS_MAX_LINES = 80;
+export const ROOT_AGENTS_MAX_BYTES = 6144;
 export const LOCAL_AGENTS_MAX_LINES = 50;
 export const REVIEW_MAX_LINES = 60;
 export const DOC_MAX_LINES = 500;
@@ -69,18 +70,31 @@ export function ruleDocumentProblems(file: string, source: string): string[] {
   const normalized = file.replaceAll('\\', '/');
   const count = lineCount(source);
   if (ALLOWED_AGENT_FILES.has(normalized) || normalized === 'REVIEW.md') {
+    const problems: string[] = [];
     const limit =
       normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : normalized === 'REVIEW.md' ? REVIEW_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
     if (count > limit) {
-      return [
+      problems.push(
         withFix(
           normalized,
           `超过 ${limit} 行上限（实际 ${count} 行）`,
           '把操作细则移入 docs/ 对应主题文档或局部 AGENTS.md，本文件只保留触发条件、硬边界与相对链接',
         ),
-      ];
+      );
     }
-    return [];
+    if (normalized === 'AGENTS.md') {
+      const bytes = Buffer.byteLength(source, 'utf8');
+      if (bytes > ROOT_AGENTS_MAX_BYTES) {
+        problems.push(
+          withFix(
+            normalized,
+            `超过 ${ROOT_AGENTS_MAX_BYTES} 字节上限（实际 ${bytes} 字节）`,
+            '把操作细则移入 docs/ 对应主题文档或局部 AGENTS.md，本文件只保留触发条件、硬边界与相对链接',
+          ),
+        );
+      }
+    }
+    return problems;
   }
   if (!normalized.startsWith('docs/') || !normalized.endsWith('.md')) return [];
   const problems: string[] = [];
