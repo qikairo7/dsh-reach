@@ -21,7 +21,7 @@
 - `@deepseek-ai/dsh-tools`
 - `@deepseek-ai/dsh-web`
 
-基线宿主 `0.4.0-rc.2` 使用 `@deepseek-ai/cordis` `4.3.0`，目标宿主 `0.4.1-alpha.1` 使用 `4.3.1-alpha.1`。
+基线宿主 `0.4.0-rc.2` 使用 `@deepseek-ai/cordis` `4.3.0`。目标宿主 `0.4.1-alpha.1` 声明 `~4.3.1-alpha.1`，当前安装解析到 `4.3.1-alpha.3`，因此兼容范围仅额外追加精确版本 `4.3.1-alpha.3`，其余原有范围不变。
 
 ## Windows 验收记录
 

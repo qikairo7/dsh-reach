@@ -94,7 +94,7 @@
     "quick:local": "node scripts/verification.ts local types=check:types policy=check:standards lint=lint",
     "check:types": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "check:types:tests": "tsc -p tsconfig.tests.json --noEmit",
-    "check:standards": "node scripts/check-standards.ts && node scripts/check-e2e-collection.ts && node scripts/check-compatibility.ts && node scripts/topology.ts --check && node scripts/check-rules.ts && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries && node scripts/check-dependency-channels.ts",
+    "check:standards": "node scripts/check-standards.ts && node scripts/check-e2e-collection.ts && node scripts/check-compatibility.ts && node scripts/check-cordis-peer.ts && node scripts/topology.ts --check && node scripts/check-rules.ts && knip --no-progress --include files,dependencies,unlisted,unresolved,binaries && node scripts/check-dependency-channels.ts",
     "check:tla": "node scripts/check-models.ts",
     "pr:review": "node scripts/pr-review/pr-body.ts",
     "pr:readiness": "node scripts/pr-review/merge-gate.ts",
@@ -131,7 +131,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3 || 4.3.1-alpha.1",
+    "@deepseek-ai/cordis": ">=4.0.5-alpha.1 <5 || ~4.2.2-alpha.3 || 4.3.1-alpha.1 || 4.3.1-alpha.3",
     "@deepseek-ai/dsh-credentials": "<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1",
     "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.4.0-0 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || >=0.4.0-alpha.1 <0.5.0 || 0.4.1-alpha.1",
     "@deepseek-ai/dsh-tools": "<0.4.0 || >=0.4.0-alpha.1 || 0.4.1-alpha.1",
