@@ -101,17 +101,11 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
       }
       incoming = message;
       const status = message.statusCode ?? 0;
-      const body = Readable.toWeb(message);
-      if (!(body instanceof ReadableStream)) {
-        message.destroy();
-        reject(new TypeError('HTTP response body is not a ReadableStream'));
-        return;
-      }
       resolve({
         status,
         ok: status >= 200 && status < 300,
         headers: toHeaders(message.headers),
-        body,
+        body: Readable.toWeb(message) as ReadableStream<Uint8Array>,
         url: target.href,
         bodyUsed: false,
       });
