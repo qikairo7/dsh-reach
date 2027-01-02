@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { terminateProcess } from './dev-runtime.ts';
 import { spawnManagedProcess } from './windows-job-process.ts';
 type JsonObject = Record<string, unknown>;
@@ -12,7 +13,7 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const SERENA_REQUIRED = ['find_symbol', 'find_referencing_symbols', 'get_symbols_overview', 'initial_instructions'] as const;
 const SERENA_READ_ONLY_TOOLS = [...SERENA_REQUIRED, 'find_declaration', 'find_implementations', 'get_diagnostics_for_file'] as const;
 const SERENA_EDIT_TOOLS = ['rename_symbol', 'replace_symbol_body'] as const;
-const SERENA_TOOLS = [...SERENA_READ_ONLY_TOOLS, ...SERENA_EDIT_TOOLS] as const;
+export const SERENA_TOOLS = [...SERENA_READ_ONLY_TOOLS, ...SERENA_EDIT_TOOLS] as const;
 const EXPLORE_TOOLS = ['explore', 'codegraph_explore'] as const;
 const INDEX_ZERO_FIELDS = ['pendingRefs', 'filesNeedingReindex', 'filesWithParseErrors', 'filesOverSizeLimit'] as const;
 const isObject = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -45,7 +46,7 @@ const resolveWindowsShim = (candidate: string): Invocation => {
   assert(isRunnableFile(script), `Windows 包装脚本引用的 JS 入口不存在：${script}`);
   return { command: process.execPath, prefix: [script] };
 };
-const resolveInvocation = (name: string, environment: NodeJS.ProcessEnv): Invocation => {
+export const resolveInvocation = (name: string, environment: NodeJS.ProcessEnv): Invocation => {
   const extensions = process.platform === 'win32' ? ['.exe', '.com', '.cmd', '.bat', ''] : [''];
   for (const directory of pathDirectories(environment)) {
     for (const extension of extensions) {
@@ -247,7 +248,10 @@ const main = async (): Promise<void> => {
   }
   console.log('结果：CLI 与 MCP 配置检查全部通过；未建立 MCP 实时连接，未宣称 MCP 实时通信通过');
 };
-main().catch((error: unknown) => {
-  console.error(`检查失败：${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((error: unknown) => {
+    console.error(`检查失败：${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
+}
