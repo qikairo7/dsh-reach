@@ -63,6 +63,9 @@
         },
         "tests/key-cooldown-properties.e2e.ts": {
           "content_hash": "026241f6cfd3fc4110e50e3dff159e64b463d31b48a8021af7b0e2a254c2bea2"
+        },
+        "tests/key-rotation-concurrency.e2e.ts": {
+          "content_hash": "20339d118c3c017079dd401d0be4201a27ab90eee8ef58746dded94437c7ca23"
         }
       }
     },
@@ -142,6 +145,9 @@
         },
         "scripts/tla/quota.tla.ts": {
           "content_hash": "1c89c9b929374b879413b8bd349e1e3f569477ea9821c01e47e80482bdd69552"
+        },
+        "tests/quota-observation.e2e.ts": {
+          "content_hash": "9b8b0f3c3b69d946274760930aa89de0af96505610535693a654dc4b5aa31266"
         }
       }
     },

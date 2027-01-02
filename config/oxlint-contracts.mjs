@@ -55,7 +55,11 @@ function checkImport(context, node, value, rule) {
     if (!target) return;
     for (const pattern of BUREAUCRACY_PATTERNS) {
       if (value.includes(pattern)) {
-        context.report({ node, messageId: 'forbidden', data: { detail: '禁止使用已废除的审批回执、旧自动绿区合并器或覆盖率门禁：' + pattern } });
+        context.report({
+          node,
+          messageId: 'forbidden',
+          data: { detail: '禁止使用已废除的审批回执、旧自动绿区合并器或覆盖率门禁：' + pattern },
+        });
         return;
       }
     }
