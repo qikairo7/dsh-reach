@@ -26,7 +26,7 @@
   {
     "id": "no-approval-bureaucracy",
     "title": "禁止审批回执与绿区分类机器回流",
-    "summary": "合并只看确定性 CI 检查是否全绿；禁止绿区/红线审批、签名回执、覆盖率百分比门禁。",
+    "summary": "确定性 CI 检查与独立人工确认决定合并；禁止绿区/红线审批、签名回执、覆盖率百分比门禁与自动合并写入。",
     "enforcement": "lint",
     "location": "config/oxlint-contracts.mjs",
     "anchor": "no-approval-bureaucracy"

@@ -42,7 +42,7 @@
 
 ## PR 与发布
 
-- 开启 PR 或更新提交后，`.github/workflows/auto-merge.yml` 会向 GitHub 请求启用原生 squash 自动合并。仓库工作流定义的 PR 检查作业包括 `check`、`agent-e2e`、`host-compatibility` 和 `qa-security`，实际必过项、分支保护及是否已完成自动合并以 GitHub 当前状态为准。
+- `.github/workflows/auto-merge.yml` 不启用自动合并、不执行合并，也不修改 PR 状态。它在 PR 或检查状态变化时只读评估可信基准、实时 PR 元数据与精确 HEAD 的仓库检查作业 `check`、`agent-e2e`、`host-compatibility`、`qa-security`；若 PR 仍带 pending 原生自动合并请求，评估结果保持阻断。实际必过项、分支保护、独立审查与人工确认以可信基准和 GitHub 当前状态为准，PR 自述不构成授权。
 - 发布前，`publish.yml` 先核对目标提交与 `main` 的完整 E2E 成功记录与 `Full E2E verified` 步骤，缺少时触发远端 `e2e-agent.yml` 的 `full=true` 并等待成功，再继续发布流程。
 - 发布同时尝试触发 `release-explore.yml`，由模型在隔离宿主中探索设置页与工具流程并产出报告。探索为非阻断参考，失败不单独中止发布。
 - 工程门槛、各工作流职责与辅助审查产物见 [工程维护](./docs/engineering.md)。

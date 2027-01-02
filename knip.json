@@ -17,6 +17,9 @@
     "scripts/tla/*.tla.ts",
     "config/oxlint-contracts.mjs",
     "scripts/pr-review/cards.ts",
+    "scripts/pr-review/merge-gate.ts",
+    "scripts/pr-review/ocr-manifest.ts",
+    "scripts/pr-review/pr-body.ts",
     "scripts/verify-live.ts",
     "tests/support/network-fixture.ts",
     "tests/support/packed-startup.ts"
