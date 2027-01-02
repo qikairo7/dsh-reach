@@ -1,6 +1,6 @@
 # 工程维护与合并门槛
 
-什么时候读本文：核对 PR 合并权限、规则清单维护或发布验收门槛时阅读本文。
+什么时候读本文：核对 PR 合并权限、规则清单维护、本地 Agent 工具环境或发布验收门槛时阅读本文。
 
 ## 合并工作流
 
@@ -16,6 +16,12 @@
 - `qa-security`（`qa-security.yml`）：Gitleaks 凭据扫描，以及搜索、抓取与安全边界集成套件。
 
 以上名称来自本地工作流定义，不能据此确认远端当前把哪些作业设为必过项。
+
+## 本地 Agent 环境
+
+- `pnpm dev:doctor:tools` 面向本机可用的 CodeGraph 与 Codex，检查 CodeGraph 同步状态、查询结果和本地 MCP 配置。普通贡献者与 CI 不需要该命令或个人 MCP。
+- 新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据。命令失败、索引缺失或会话不可用时先记录缺口，再按根 `AGENTS.md` 的工作流使用 CodeGraph CLI 或回源；不要自动建索引或重建。
+- 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；CLI 健康不能替代会话验证。
 
 ## 规则清单与检查
 

@@ -81,6 +81,7 @@
     "dev:run": "node scripts/dev-runtime.ts",
     "hooks:install": "node scripts/dev-runtime.ts node scripts/pre-commit.ts --install",
     "dev:doctor": "node scripts/worktree.ts doctor",
+    "dev:doctor:tools": "node scripts/check-agent-tools.ts",
     "check": "node scripts/dev-runtime.ts pnpm run check:local",
     "check:local": "node scripts/verification.ts local contracts=check:ael types=check:types policy=check:standards docs=check:readme tests=check:types:tests models=check:tla compile=build package=check:dshq lint=lint prettier=format:check comments=check:comments",
     "check:ael": "ael check --allow-spec-edit --no-daemon",
