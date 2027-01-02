@@ -44,7 +44,9 @@
 
 ## 宿主验收
 
-远端 `compatibility.yml` 在声明的目标宿主版本与两种预设上运行 [设置页主流程集成测试](../tests/settings-main-flow.e2e.ts)，验证设置页在真实宿主中可打开、保存并在刷新后保持。
+远端 `compatibility.yml` 先从隔离宿主读取实际 Cordis 和 DSH 接口版本，在新的临时目录将这些版本固定为根依赖，再用 `npm install --strict-peer-deps --ignore-scripts` 安装当前插件包。根目录、宿主和插件须解析到同一份 Cordis。本地 `pnpm check` 只对兼容清单进行离线校验。
+
+工作流在声明的目标宿主版本与两种预设上运行 [设置页主流程集成测试](../tests/settings-main-flow.e2e.ts)，验证设置页在真实宿主中可打开、保存并在刷新后保持。
 
 ## 会话工具调用
 

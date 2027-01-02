@@ -98,7 +98,10 @@ jobs:
             node "$npm_cli" install --prefer-online --global --prefix "$temp/dsh-$version" --no-audit --no-fund "@deepseek-ai/dsh@$version" || status=1
           done
           wait "$project" || status=1
-          exit "$status"
+          if [ "$status" != 0 ]; then exit 1; fi
+          for version in "${hosts[@]}"; do
+            node scripts/compatibility-ci.ts peers "$version" "$temp/dsh-$version" "$npm_cli"
+          done
       - name: Verify standard and PTC sessions on the assigned hosts
         id: hostModes
         shell: bash
