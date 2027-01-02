@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 文档
-    url: https://github.com/qikairo7/dsh-reach/wiki/Configuration
-    about: 配置、来源、安全边界和设计决策见 GitHub Wiki
-  - name: 安全问题
-    url: https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md
-    about: 凭据泄漏、私网绕过这类问题按这里私下报，不要开公开 issue。
+  - name: 配置与使用文档
+    url: https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md
+    about: 查看配置项、来源、安全边界与兼容性资料
+  - name: 私密漏洞报告
+    url: https://github.com/qikairo7/dsh-reach/security/advisories/new
+    about: 凭据泄漏、私网绕过等安全问题请私下报告，不要创建公开议题

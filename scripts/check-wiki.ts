@@ -48,13 +48,40 @@ function parse(file: string, path: string, checkLayout: boolean) {
   return { links, headings: getHeadingList() };
 }
 
-const template = process.argv[2] === '--pr' ? process.argv[3] : '.github/PULL_REQUEST_TEMPLATE.md';
+const prMode = process.argv[2] === '--pr' || process.argv[2] === '--pr-template';
+const template = prMode ? process.argv[3] : '.github/PULL_REQUEST_TEMPLATE.md';
 const { headings } = parse(template, template, true);
 for (const title of ['问题与预期', '方案与影响', '风险与回退', '审查要求', '验证结果']) {
   if (!headings.some((h) => h.level === 3 && h.raw === title)) errors.add(template + ' missing ' + title);
 }
+if (process.argv[2] !== '--pr') {
+  const source = readFileSync(template, 'utf8');
+  const requirements = [
+    ['普通 Refs #', '普通 Refs # 关联'],
+    ['每个独立意图对应一个可独立审查的提交并注明 SHA', '独立意图提交与 SHA'],
+    ['问题：', '问题分组'],
+    ['方案：', '方案分组'],
+    ['验证证据：', '验证证据分组'],
+    ['未覆盖范围：', '未覆盖范围分组'],
+    ['决策｜备选｜单向门或双向门', '决策格式'],
+    ['安全、权限、凭据、出网、费用与持久数据影响：', '安全影响'],
+    ['回滚条件与恢复步骤：', '回滚步骤'],
+    ['版本与兼容证据', '版本证据'],
+    ['风险分类结果和触发路径', '风险分类'],
+    ['反向核查阈值、默认值、静默降级、权限边界和验证削弱', '审查者反向核查'],
+    ['PR 自述只作待核声明，不得作为批准', 'PR 自述不得作为批准'],
+    ['常规审查', '常规审查'],
+    ['增强审查', '增强审查'],
+    ['敏感变更', '敏感变更'],
+    ['ael pin', 'ael pin 复验'],
+  ];
+  for (const [required, label] of requirements) if (!source.includes(required)) errors.add(template + ' missing ' + label);
+  const decisions = source.split(/\r?\n/u).filter((line) => /^\s*[-*]\s+[^｜\r\n]+｜[^｜\r\n]+｜(?:单向门|双向门)/u.test(line));
+  if (decisions.length === 0) errors.add(template + ' missing decision row');
+  else if (decisions.length > 5) errors.add(template + ' 关键决策超过 5 条');
+}
 
-const dir = process.argv[2] === '--pr' ? undefined : process.argv[2];
+const dir = prMode ? undefined : process.argv[2];
 function hostList() {
   const { providers, fixedEndpoints } = topology().egress;
   const hosts = new Set<string>();
@@ -66,7 +93,7 @@ function hostList() {
     .map((host) => '- `' + host + '`')
     .join('\n');
 }
-if (!dir && process.argv[2] !== '--pr') {
+if (!dir && !prMode) {
   checkCommands(['CONTRIBUTING.md', 'docs/engineering.md', 'docs/native-web.md', 'docs/compatibility.md', 'tests/agent-eval/README.md']);
   const guide = readFileSync('docs/clash.md', 'utf8');
   const rules = [...guide.matchAll(/^DOMAIN,([^,\s]+),[^,\r\n]+$/gmu)].map((match) => '- `' + match[1] + '`');
