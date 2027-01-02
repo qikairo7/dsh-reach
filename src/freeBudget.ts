@@ -19,34 +19,36 @@ const INDETERMINATE_FAILURE_CODES: ReadonlySet<string> = new Set([
 const DEFAULT_FAILURE_COOLDOWN_MS = 300_000;
 export const PREFLIGHT_COOLDOWN_PEEK: unique symbol = Symbol('dsh-reach.preflight-cooldown-peek');
 function signalOf(args: readonly unknown[]): AbortSignal | undefined {
-  for (const candidate of args) {
-    if (
+  return args.find(
+    (candidate): candidate is AbortSignal =>
       candidate !== null &&
       typeof candidate === 'object' &&
       'aborted' in candidate &&
-      typeof (candidate as AbortSignal).addEventListener === 'function'
-    ) {
-      return candidate as AbortSignal;
-    }
-  }
-  return undefined;
+      typeof Reflect.get(candidate, 'addEventListener') === 'function',
+  );
 }
-function isIndeterminateOutcome(error: unknown, visited: Set<object> = new Set<object>()): boolean {
-  if (error === null || typeof error !== 'object' || visited.has(error)) return false;
-  visited.add(error);
-  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-  const name = 'name' in error && typeof error.name === 'string' ? error.name : undefined;
-  const message = error instanceof Error ? error.message : 'message' in error && typeof error.message === 'string' ? error.message : '';
-  if (
-    (code !== undefined && INDETERMINATE_FAILURE_CODES.has(code)) ||
-    name === 'AbortError' ||
-    name === 'TimeoutError' ||
-    /timed out|aborted/iu.test(message)
-  ) {
-    return true;
+function isIndeterminateOutcome(root: unknown): boolean {
+  const pending = [root];
+  const visited = new Set<object>();
+  while (pending.length > 0) {
+    const error = pending.pop();
+    if (error === null || typeof error !== 'object' || visited.has(error)) continue;
+    visited.add(error);
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+    const name = 'name' in error && typeof error.name === 'string' ? error.name : undefined;
+    const message = error instanceof Error ? error.message : 'message' in error && typeof error.message === 'string' ? error.message : '';
+    if (
+      (code !== undefined && INDETERMINATE_FAILURE_CODES.has(code)) ||
+      name === 'AbortError' ||
+      name === 'TimeoutError' ||
+      /timed out|aborted/iu.test(message)
+    ) {
+      return true;
+    }
+    if ('cause' in error) pending.push(error.cause);
+    if ('errors' in error && Array.isArray(error.errors)) pending.push(...error.errors);
   }
-  if ('cause' in error && isIndeterminateOutcome(error.cause, visited)) return true;
-  return 'errors' in error && Array.isArray(error.errors) && error.errors.some((nested) => isIndeterminateOutcome(nested, visited));
+  return false;
 }
 function accountGuardAbortError(providerId: string, method: string, signal: AbortSignal): Error {
   if (isInternalDeadline(signal)) {
@@ -75,23 +77,23 @@ export function createAccountGuard(providerId: string, settings: () => HealthSet
     const signal = signalOf(args);
     if (signal?.aborted === true) throw accountGuardAbortError(providerId, method, signal);
     const config = providerSettings(settings(), providerId);
-    if (!key.trim() || !config || config.enabled === false || !isOfficialEndpoint(providerId, config)) return null;
-    if (typeof config.baseURL !== 'string') return null;
+    if (!key.trim() || !config || config.enabled === false || typeof config.baseURL !== 'string' || !isOfficialEndpoint(providerId, config))
+      return null;
     const identity = quotaIdentityFor(quotaFamily(providerId), config.baseURL, key);
     const now = clock();
-    if (now < blockedUntil || now < (cooldownUntil.get(key) ?? 0) || exhausted(providerId, identity, args[0], now)) {
+    const isCooling = (at: number) =>
+      at < blockedUntil || at < (cooldownUntil.get(key) ?? 0) || exhausted(providerId, identity, args[0], at);
+    if (isCooling(now)) {
       onSkip?.('paused');
       return null;
     }
     const invalidate = () => {
       invalidateQuotaCaches({ providerId, identity }, clock());
     };
-    const isCooling = () =>
-      clock() < blockedUntil || clock() < (cooldownUntil.get(key) ?? 0) || exhausted(providerId, identity, args[0], clock());
     return {
       token: undefined,
       commit: invalidate,
-      [PREFLIGHT_COOLDOWN_PEEK]: isCooling,
+      [PREFLIGHT_COOLDOWN_PEEK]: () => isCooling(clock()),
       release: (_token, error) => {
         invalidate();
         if (classifyFailure(error) === 'quota') cooldownUntil.set(key, clock() + DEFAULT_FAILURE_COOLDOWN_MS);

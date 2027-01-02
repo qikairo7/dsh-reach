@@ -37,9 +37,9 @@ export function withCredentialTracker<T>(run: (tracker: Map<string, Set<string>>
 export function trackerCredentials(tracker: ReadonlyMap<string, ReadonlySet<string>>): Map<string, string> | undefined {
   const result = new Map<string, string>();
   for (const [providerId, keys] of tracker) {
-    if (keys.size !== 1) return undefined;
     const [only] = [...keys];
-    if (only !== undefined) result.set(providerId, only);
+    if (keys.size !== 1 || only === undefined) return undefined;
+    result.set(providerId, only);
   }
   return result;
 }
@@ -77,6 +77,7 @@ interface ResolvedKey {
   readonly key: string;
   readonly slot: number;
 }
+type SlotContext = { slot: number | undefined };
 interface KeyedProvider {
   ready(): Promise<boolean>;
   available(): boolean;
@@ -117,7 +118,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   const sharedCooldowns = createSharedCooldownStore(process.env.DSH_REACH_STATE_DIR?.trim() || undefined);
   const instances = new Map<string, Provider>();
   const restingUntil = new Map<string, KeyRestState>();
-  const preparedSlots = new WeakSet<{ slot: number | undefined }>();
+  const preparedSlots = new WeakSet<SlotContext>();
   let restStamp = 0;
   const instanceFor = (key: string): Provider => {
     let instance = instances.get(key);
@@ -127,9 +128,11 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     }
     return instance;
   };
+  const readyForKey = (key: string, method: KeyedMethod, now: number): boolean =>
+    isKeyAvailable(Math.max(restingUntil.get(key)?.until ?? 0, sharedCooldowns.read(providerId, method, key, now)), now);
   const invoke = async (method: KeyedMethod, args: unknown[]): Promise<unknown> => {
     const inherited = slots.getStore();
-    let answer: { slot: number | undefined };
+    let answer: SlotContext;
     if (inherited !== undefined && preparedSlots.has(inherited)) {
       preparedSlots.delete(inherited);
       answer = inherited;
@@ -142,20 +145,15 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
     const candidates = keyCandidates(await resolveKeys());
     if (candidates.length === 0) return callProvider(provider, method, args);
     const now = clock();
-    const readyCandidates = candidates.filter(
-      ({ key }) =>
-        isKeyAvailable(restingUntil.get(key)?.until ?? 0, now) && isKeyAvailable(sharedCooldowns.read(providerId, method, key, now), now),
-    );
+    const readyCandidates = candidates.filter(({ key }) => readyForKey(key, method, now));
     if (readyCandidates.length === 0) {
       const message = 'All configured keys are temporarily resting after credential or quota failures';
       throw new ProviderSkipError(message, { attempted: false, code: 'WEB_RATE_LIMITED', message });
     }
-    const attemptCandidates = readyCandidates;
     let attempted = false;
     let lastError: unknown;
-    let allPaused = attemptCandidates.length > 0;
-    let allUnconfirmed = attemptCandidates.length > 0;
-    for (const { key, slot } of attemptCandidates) {
+    const skippedReasons = new Set<KeyPreflightSkipReason | undefined>();
+    for (const { key, slot } of readyCandidates) {
       let skipReason: KeyPreflightSkipReason | undefined;
       const preflight =
         beforeKey === undefined
@@ -164,12 +162,9 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
               skipReason = reason;
             });
       if (preflight === null) {
-        allPaused = allPaused && skipReason === 'paused';
-        allUnconfirmed = allUnconfirmed && skipReason === 'unconfirmed';
+        skippedReasons.add(skipReason);
         continue;
       }
-      allPaused = false;
-      allUnconfirmed = false;
       try {
         attempted = true;
         const result = await callProvider(instanceFor(key), method, args);
@@ -204,7 +199,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         lastError = error;
       }
     }
-    const skipReason = attempted ? undefined : allPaused ? 'paused' : allUnconfirmed ? 'unconfirmed' : undefined;
+    const skipReason = attempted || skippedReasons.size !== 1 ? undefined : [...skippedReasons][0];
     if (fallback !== undefined) {
       return fallback(method, args, { attempted, lastError, ...(skipReason === undefined ? {} : { skipReason }) });
     }
@@ -220,8 +215,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
             if (keys.length === 0) return new Map<string, string>();
             for (const { key, slot } of keys) {
               const now = clock();
-              if (!isKeyAvailable(restingUntil.get(key)?.until ?? 0, now)) continue;
-              if (!isKeyAvailable(sharedCooldowns.read(providerId, method, key, now), now)) continue;
+              if (!readyForKey(key, method, now)) continue;
               if (beforeKey !== undefined) {
                 const handle = await beforeKey(key, method, [undefined], () => undefined);
                 if (handle === null) continue;
