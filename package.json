@@ -157,7 +157,7 @@
     "@ui-sdk/core": "0.1.0-beta.26",
     "ai": "7.1.23",
     "conventional-commits-parser": "7.1.6",
-    "e2e": "0.27.0-beta.2",
+    "e2e": "0.27.0-nightly-20270102031210",
     "fast-check": "5.0.1",
     "knip": "6.59.0",
     "marked": "18.4.5",
