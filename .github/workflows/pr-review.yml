@@ -4,6 +4,8 @@ on:
   workflow_run:
     workflows: [check]
     types: [completed]
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -18,11 +20,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: pr-review-cards-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.run_id }}
+  group: pr-review-${{ github.event.workflow_run.pull_requests[0].number || github.event.pull_request.number || inputs.pr_number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   cards:
+    if: github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -74,3 +77,38 @@ jobs:
           path: ${{ runner.temp }}/pr-review-cards/
           if-no-files-found: warn
           retention-days: 14
+
+  validate-pr-body:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          node-version-file: .node-version
+          install: false
+      - name: Validate PR body against trusted base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TRUSTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" > "$RUNNER_TEMP/pr-files.json"
+          node scripts/pr-review/pr-body.ts \
+            --repo . \
+            --trusted-base "$TRUSTED_BASE" \
+            --pr-json "$RUNNER_TEMP/pr.json" \
+            --files-json "$RUNNER_TEMP/pr-files.json" \
+            --output "$RUNNER_TEMP/pr-body.json"

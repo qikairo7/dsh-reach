@@ -34,8 +34,8 @@ export const RULE_MANIFEST: readonly RuleSpec[] = [
   },
   {
     id: 'no-approval-bureaucracy',
-    title: '禁止审批回执与绿区分类机器回流',
-    summary: '合并只看确定性 CI 检查是否全绿；禁止绿区/红线审批、签名回执、覆盖率百分比门禁。',
+    title: '禁止审批回执与旧自动绿区合并器',
+    summary: '禁止审批回执、旧自动绿区合并器与覆盖率门禁组件回流；路径风险分级仅用于只读提示和人工确认资格，不自动授权。',
     enforcement: 'lint',
     location: 'config/oxlint-contracts.mjs',
     anchor: 'no-approval-bureaucracy',

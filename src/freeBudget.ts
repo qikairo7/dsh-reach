@@ -18,32 +18,6 @@ const INDETERMINATE_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 const DEFAULT_FAILURE_COOLDOWN_MS = 300_000;
 export const PREFLIGHT_COOLDOWN_PEEK: unique symbol = Symbol('dsh-reach.preflight-cooldown-peek');
-function errorCodeOf(error: object): string | undefined {
-  if (!('code' in error)) return undefined;
-  return typeof error.code === 'string' ? error.code : undefined;
-}
-function errorNameOf(error: object): string | undefined {
-  if (!('name' in error)) return undefined;
-  return typeof error.name === 'string' ? error.name : undefined;
-}
-function errorMessageOf(error: object): string {
-  if (error instanceof Error) return error.message;
-  if ('message' in error && typeof error.message === 'string') return error.message;
-  return '';
-}
-function walkErrorChain(error: unknown, visit: (error: object) => boolean, visited: Set<object> = new Set<object>()): boolean {
-  if (error === null || typeof error !== 'object') return false;
-  if (visited.has(error)) return false;
-  visited.add(error);
-  if (visit(error)) return true;
-  if ('cause' in error && walkErrorChain(error.cause, visit, visited)) return true;
-  if ('errors' in error && Array.isArray(error.errors)) {
-    for (const nested of error.errors) {
-      if (walkErrorChain(nested, visit, visited)) return true;
-    }
-  }
-  return false;
-}
 function signalOf(args: readonly unknown[]): AbortSignal | undefined {
   for (const candidate of args) {
     if (
@@ -57,15 +31,22 @@ function signalOf(args: readonly unknown[]): AbortSignal | undefined {
   }
   return undefined;
 }
-function isIndeterminateOutcome(error: unknown): boolean {
-  return walkErrorChain(error, (node) => {
-    const code = errorCodeOf(node);
-    if (code !== undefined && INDETERMINATE_FAILURE_CODES.has(code)) return true;
-    const name = errorNameOf(node);
-    if (name === 'AbortError' || name === 'TimeoutError') return true;
-    const message = errorMessageOf(node);
-    return /timed out/iu.test(message) || /aborted/iu.test(message);
-  });
+function isIndeterminateOutcome(error: unknown, visited: Set<object> = new Set<object>()): boolean {
+  if (error === null || typeof error !== 'object' || visited.has(error)) return false;
+  visited.add(error);
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  const name = 'name' in error && typeof error.name === 'string' ? error.name : undefined;
+  const message = error instanceof Error ? error.message : 'message' in error && typeof error.message === 'string' ? error.message : '';
+  if (
+    (code !== undefined && INDETERMINATE_FAILURE_CODES.has(code)) ||
+    name === 'AbortError' ||
+    name === 'TimeoutError' ||
+    /timed out|aborted/iu.test(message)
+  ) {
+    return true;
+  }
+  if ('cause' in error && isIndeterminateOutcome(error.cause, visited)) return true;
+  return 'errors' in error && Array.isArray(error.errors) && error.errors.some((nested) => isIndeterminateOutcome(nested, visited));
 }
 function accountGuardAbortError(providerId: string, method: string, signal: AbortSignal): Error {
   if (isInternalDeadline(signal)) {

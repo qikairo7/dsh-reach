@@ -381,7 +381,9 @@ function bureaucracySourceProblems(root: string, files: readonly string[]): stri
     if (file === 'scripts/check-standards.ts' || file === 'config/oxlint-contracts.mjs' || file === 'config/rule-manifest.ts') continue;
     for (const needle of FORBIDDEN_BUREAUCRACY) {
       if (text.includes(needle))
-        problems.push(`${file} 引用了已废除的审批门禁或覆盖率门禁组件：${needle}；修法：删除该引用，由确定性 CI 检查承担门禁`);
+        problems.push(
+          `${file} 引用了已废除的审批门禁或覆盖率门禁组件：${needle}；修法：删除该引用，由只读评估、独立审查与人工确认承担门禁`,
+        );
     }
   }
   return problems;

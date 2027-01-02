@@ -19,10 +19,6 @@ export interface QuotaBucketReading {
   readonly freeEligible: boolean;
   readonly reason?: string;
 }
-export interface QuotaReservation {
-  readonly providerId: string;
-  readonly identity: string;
-}
 interface QuotaObservation {
   readonly providerId: string;
   readonly identity?: string;
@@ -174,50 +170,33 @@ export function readZhihuBucketByIdentity(bucket: string, now: number, identity:
 export function readQuotaBucket(providerId: string, bucket: string, period: string, identity = ''): QuotaBucketReading | undefined {
   return quotaBuckets.get(bucketKey(providerId, bucket, period, identity));
 }
-export function invalidateQuotaCaches(reservation: Pick<QuotaReservation, 'providerId' | 'identity'>, now: number): void {
-  let pruned = false;
-  const invalidate = (cacheId: string): void => {
-    if (!pruned) {
-      pruneQuotaCacheVersions(now);
-      pruned = true;
-    }
-    invalidateQuotaCache(cacheId, now);
-  };
+export function invalidateQuotaCaches(reservation: { readonly providerId: string; readonly identity: string }, now: number): void {
+  pruneQuotaCacheVersions(now);
+  const invalidate = (cacheId: string): void => invalidateQuotaCache(cacheId, now);
   const identityParts = reservation.identity.split('|');
-  for (const cacheKey of [...cachedReadings.keys()]) {
-    if (identityParts.length >= 3 && identityParts[2] !== '') {
-      const [cacheProvider, cacheBaseURL, cacheFingerprint] = cacheKey.split('|');
-      const familyMatches =
-        cacheProvider === identityParts[0] ||
-        (identityParts[0] === 'zhihu' && (cacheProvider === 'zhihu' || cacheProvider === 'zhihu-site'));
-      if (familyMatches && cacheBaseURL === identityParts[1] && cacheFingerprint === identityParts[2]) {
+  const [family, baseURL, fingerprint] = identityParts;
+  if (identityParts.length < 3 || fingerprint === undefined || fingerprint === '') {
+    for (const cacheKey of [...cachedReadings.keys()]) {
+      const segment = cacheKey.split('|')[0];
+      if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
         invalidate(cacheKey);
       }
-      continue;
     }
-    const segment = cacheKey.split('|')[0];
-    if (segment === reservation.providerId || (reservation.providerId === 'zhihu' && segment === 'zhihu-site')) {
-      invalidate(cacheKey);
+    return;
+  }
+  const providers = family === 'zhihu' ? ['zhihu', 'zhihu-site'] : [family];
+  for (const providerId of providers) {
+    const dispatchCacheId = `${providerId}|${baseURL}|${fingerprint}`;
+    if (cachedReadings.has(dispatchCacheId)) invalidate(dispatchCacheId);
+    for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
+      invalidate(`${providerId}|${baseURL}|${fingerprint}|${networkMode}`);
     }
   }
-  if (identityParts.length >= 3 && identityParts[2] !== '') {
-    const [family, baseURL, fingerprint] = identityParts;
-    if (family !== undefined && baseURL !== undefined && fingerprint !== undefined) {
-      const providers = new Set([family, ...(family === 'zhihu' ? ['zhihu-site'] : [])]);
-      for (const providerId of providers) {
-        for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
-          invalidate(`${providerId}|${baseURL}|${fingerprint}|${networkMode}`);
-        }
-      }
-    }
-  }
-  if (identityParts.length >= 3 && identityParts[2].length >= 16) {
-    const providers = new Set([identityParts[0], ...(identityParts[0] === 'zhihu' ? ['zhihu-site'] : [])]);
-    for (const providerId of providers) {
-      for (let slot = 1; slot <= 8; slot += 1) {
-        for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
-          invalidate(slotQuotaCacheKey(providerId, slot, identityParts[2], networkMode));
-        }
+  if (fingerprint.length < 16) return;
+  for (const providerId of providers) {
+    for (let slot = 1; slot <= 8; slot += 1) {
+      for (const networkMode of QUOTA_CACHE_NETWORK_MODES) {
+        invalidate(slotQuotaCacheKey(providerId, slot, fingerprint, networkMode));
       }
     }
   }

@@ -49,6 +49,8 @@ impl.Bind(ref.component("core_runtime")) {
         impl.symbol("preferFastSource", file = "src/attemptPolicy.ts", purpose = "Restricts fast preference to eligible sources.")
         impl.symbol("shouldRotateFailure", file = "src/keyRotation.ts", purpose = "Selects credential failures that trigger rotation.")
         impl.symbol("restDurationMs", file = "src/keyRotation.ts", purpose = "Caps the retry delay for a resting key.")
+        impl.symbol("failureRestMs", file = "src/keyRotation.ts", purpose = "Extracts and bounds the cooldown from a classified provider error.")
+        impl.symbol("settleRestFailure", file = "src/keyRotation.ts", purpose = "Applies a failure without shortening a newer rest or replacing a newer recovery.")
         impl.symbol("isKeyAvailable", file = "src/keyRotation.ts", purpose = "Reopens the key at its expiry time.")
         impl.symbol("canClearRestOnSuccess", file = "src/keyRotation.ts", purpose = "Preserves a newer cooldown when an older request succeeds.")
         impl.symbol("acceptQuotaObservation", file = "src/quotaPolicy.ts", purpose = "Rejects stale readings for each credential.")
@@ -178,13 +180,14 @@ ael.Decision("e2e_over_unit_mocks") {
 }
 
 ael.Decision("deterministic_auto_merge") {
-    title = "Deterministic CI gates drive automatic merge"
-    statement = "Pull requests merge automatically via GitHub native auto-merge when deterministic checks and integration behavior tests pass; full E2E runs before release and exploratory QA reports do not block release."
-    rationale = "For a single-maintainer project, signed multi-role review receipts, red-line file classifications and percentage coverage gates create friction without verifying user-observable behavior."
+    title = "Deterministic CI gates drive manual merge readiness"
+    statement = "Pull requests receive read-only path risk classification and deterministic check evaluation for manual confirmation eligibility; risk classification is only a hint and cannot authorize merge. Workflows never enable auto-merge or execute merges, and pending native auto-merge blocks readiness. Full E2E runs before release and exploratory QA reports do not block release."
+    rationale = "For a single-maintainer project, read-only path risk hints, deterministic checks and independent human review provide verifiable merge readiness without automatic merge writes or signed receipts. Automatic green-zone merging and percentage coverage gates create friction without verifying user-observable behavior."
     rejected_alternatives = {
         signed_receipt_approval: "Signed review receipts expire on each new commit and stall delivery."
-        red_line_file_gates: "Path-based red lines block automated refactoring of scripts and workflows."
+        automatic_green_zone_merger: "Automatically merging from green-zone path classification bypasses independent human confirmation and can write without review."
         percentage_coverage_gates: "Percentage targets incentivize trivial tests instead of user-behavior coverage."
+        native_auto_merge: "Native auto-merge can race with read-only readiness evaluation and bypass the final manual confirmation step."
     }
     governs = [ref.component("repository_scripts")]
 }

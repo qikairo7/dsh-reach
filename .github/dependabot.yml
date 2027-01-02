@@ -14,6 +14,10 @@ updates:
         versions: ['1.0.0', '1.0.1', '3.0.0']
     open-pull-requests-limit: 4
     groups:
+      e2e-runtime:
+        patterns:
+          - 'e2e'
+          - '@e2e-dev/*'
       production:
         dependency-type: production
         patterns:
