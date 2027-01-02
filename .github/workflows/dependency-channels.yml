@@ -1,0 +1,65 @@
+name: dependency-channels
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-channels-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dependency-channels:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Setup Node.js without package cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Bootstrap verified pnpm in runner temp
+        id: pnpm
+        shell: pwsh
+        run: |
+          $pnpm = & node scripts/bootstrap-dependency-pnpm.ts --destination (Join-Path $env:RUNNER_TEMP 'dependency-channels-pnpm')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "pnpm-bin=$pnpm" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Audit npm dependency channels in isolation
+        id: audit
+        shell: pwsh
+        env:
+          CI: 'true'
+          PNPM_BIN: ${{ steps.pnpm.outputs.pnpm-bin }}
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'dependency-channels-report.json'
+          $summary = Join-Path $env:RUNNER_TEMP 'dependency-channels-report.md'
+          node scripts/dependency-channels.ts --report $report --summary $summary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish step summary
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $summary = Join-Path $env:RUNNER_TEMP 'dependency-channels-report.md'
+          if (Test-Path -LiteralPath $summary) {
+            Get-Content -Raw -LiteralPath $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Upload candidate report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-channels-report-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/dependency-channels-report.json
+            ${{ runner.temp }}/dependency-channels-report.md
+          if-no-files-found: warn
+          retention-days: 14

@@ -16,6 +16,7 @@ export const ALLOWED_WORKFLOWS: ReadonlySet<string> = new Set([
   'e2e-agent.yml',
   'publish.yml',
   'auto-merge.yml',
+  'dependency-channels.yml',
   'release-explore.yml',
   'eval-llm.yml',
   'qa-security.yml',

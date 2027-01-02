@@ -16,6 +16,8 @@
     "tests/**/*.e2e.ts",
     "scripts/tla/*.tla.ts",
     "config/oxlint-contracts.mjs",
+    "scripts/dependency-channels.ts",
+    "scripts/bootstrap-dependency-pnpm.ts",
     "scripts/pr-review/auto-merge.ts",
     "scripts/pr-review/cards.ts",
     "scripts/pr-review/merge-gate.ts",

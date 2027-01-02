@@ -1,15 +1,12 @@
 const MAX_REST_MS = 30 * 60_000;
 
-export interface KeyRestState {
-  readonly until: number;
-  readonly stamp: number;
-  readonly recovered: boolean;
-}
+export type KeyRestState =
+  | { readonly until: number; readonly stamp: number; readonly recovered: false }
+  | { readonly until: number; readonly stamp: number; readonly recovered: true };
 
-export interface KeyRestFailure {
-  readonly changed: boolean;
-  readonly state: KeyRestState;
-}
+export type KeyRestFailure =
+  | { readonly changed: false; readonly state: KeyRestState }
+  | { readonly changed: true; readonly state: Extract<KeyRestState, { readonly recovered: false }> };
 
 function objectField(value: unknown, key: string): unknown {
   return value !== null && typeof value === 'object' && key in value ? Reflect.get(value, key) : undefined;
@@ -23,10 +20,7 @@ export function restDurationMs(retryAfterMs: number, status: number, code: strin
   if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
     return Math.min(retryAfterMs, MAX_REST_MS);
   }
-  if (status === 429) return 30_000;
-  if (status === 402) return 20 * 60_000;
-  if (code === 'WEB_RATE_LIMITED') return 30_000;
-  return MAX_REST_MS;
+  return status === 402 ? 20 * 60_000 : status === 429 || code === 'WEB_RATE_LIMITED' ? 30_000 : MAX_REST_MS;
 }
 
 export function failureRestMs(error: unknown): number {
