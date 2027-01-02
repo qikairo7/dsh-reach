@@ -12,7 +12,7 @@ DSH-Reach is a multi-provider web search and content extraction plugin for DeepS
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](./LICENSE)
 
-[简体中文](./README.md) · [Changelog](./CHANGELOG.md) · [Wiki](https://github.com/qikairo7/dsh-reach/wiki)
+[简体中文](./README.md) · [Changelog](./CHANGELOG.md) · [Documentation](./docs/configuration-guide.md)
 
 ## What it does
 
@@ -102,11 +102,11 @@ The settings-page test buttons send real requests and may consume account quota 
 
 ## Documentation
 
-- [Install, upgrade, and troubleshooting](https://github.com/qikairo7/dsh-reach/wiki/Usage): updates, removal, release cooldowns, and common configuration combinations.
+- [Install, upgrade, and uninstall (Chinese)](./docs/usage.md): updates, removal, release cooldowns, and migration from removed settings.
 - [Configuration fields](./docs/configuration.en.md): profile keys, defaults, and allowed values.
-- [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration): provider capabilities, credential references, search and fetch policies, and network modes.
-- [Safety](https://github.com/qikairo7/dsh-reach/wiki/Safety): data flows, private-network blocking, credential storage, and vulnerability reports.
-- [Architecture decisions](https://github.com/qikairo7/dsh-reach/wiki/Decisions): engineering constraints and trade-offs.
+- [Configuration and troubleshooting guide (Chinese)](./docs/configuration-guide.md): permissions, credentials and quotas, common configurations, and layered diagnosis.
+- [Safety and outbound data (Chinese)](./docs/safety.md): data flows, preset hosts, private-network blocking, credential boundaries, and vulnerability reports.
+- [Engineering decisions (Chinese)](./docs/decisions.md): tool entry points, behavior verification, merge and release policy, and maintenance evidence.
 - [Contributing](./CONTRIBUTING.md): issue reporting, development setup, and verification commands.
 
 ## Privacy and error reporting

@@ -1,14 +1,15 @@
-import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, globSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { Marked } from 'marked';
-import { getHeadingList, gfmHeadingId } from 'marked-gfm-heading-id';
+import { getHeadingList, gfmHeadingId, type HeadingData } from 'marked-gfm-heading-id';
 import { topology } from './topology.ts';
 
 const repo = 'https://github.com/qikairo7/dsh-reach/';
-const wiki = repo + 'wiki/';
-const source = repo + 'blob/main/';
+const legacyWiki = repo + 'wiki';
 const errors = new Set<string>();
 const tutorial: string[] = [];
+type ParsedPage = { links: string[]; headings: HeadingData[] };
+const parsedPages = new Map<string, ParsedPage>();
 
 function checkCommands(files: string[]) {
   const scripts: Record<string, unknown> = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
@@ -29,12 +30,14 @@ function checkCommands(files: string[]) {
   }
 }
 
-function parse(file: string, path: string, checkLayout: boolean) {
+function parse(file: string, checkLayout: boolean): ParsedPage {
+  const cached = parsedPages.get(file);
+  if (!checkLayout && cached) return cached;
   const links = new Set<string>();
   new Marked(gfmHeadingId(), {
     walkTokens(token) {
-      if (file === 'Usage.md' && token.type === 'code') tutorial.push(token.text);
-      if (token.type === 'link') links.add(token.href);
+      if (file === 'docs/usage.md' && token.type === 'code') tutorial.push(token.text);
+      if (token.type === 'link' || token.type === 'image') links.add(token.href);
       if (!checkLayout) return;
       if (
         token.type === 'hr' ||
@@ -44,17 +47,44 @@ function parse(file: string, path: string, checkLayout: boolean) {
       )
         errors.add(file + ' contains a divider or bordered heading');
     },
-  }).parse(readFileSync(path, 'utf8'));
-  return { links, headings: getHeadingList() };
+  }).parse(readFileSync(file, 'utf8'));
+  const parsed = { links: [...links], headings: getHeadingList() };
+  if (!checkLayout) parsedPages.set(file, parsed);
+  return parsed;
 }
 
-const template = process.argv[2] === '--pr' ? process.argv[3] : '.github/PULL_REQUEST_TEMPLATE.md';
-const { headings } = parse(template, template, true);
-for (const title of ['问题与预期', '方案与影响', '风险与回退', '审查要求', '验证结果']) {
-  if (!headings.some((h) => h.level === 3 && h.raw === title)) errors.add(template + ' missing ' + title);
+function checkPrTemplate(template: string, headingsOnly: boolean) {
+  const { headings } = parse(template, true);
+  for (const title of ['问题与预期', '方案与影响', '风险与回退', '审查要求', '验证结果']) {
+    if (!headings.some((heading) => heading.level === 3 && heading.raw === title)) errors.add(template + ' missing ' + title);
+  }
+  if (headingsOnly) return;
+  const source = readFileSync(template, 'utf8');
+  const requirements = [
+    ['普通 Refs #', '普通 Refs # 关联'],
+    ['每个独立意图对应一个可独立审查的提交并注明 SHA', '独立意图提交与 SHA'],
+    ['问题：', '问题分组'],
+    ['方案：', '方案分组'],
+    ['验证证据：', '验证证据分组'],
+    ['未覆盖范围：', '未覆盖范围分组'],
+    ['决策｜备选｜单向门或双向门', '决策格式'],
+    ['安全、权限、凭据、出网、费用与持久数据影响：', '安全影响'],
+    ['回滚条件与恢复步骤：', '回滚步骤'],
+    ['版本与兼容证据', '版本证据'],
+    ['风险分类结果和触发路径', '风险分类'],
+    ['反向核查阈值、默认值、静默降级、权限边界和验证削弱', '审查者反向核查'],
+    ['PR 自述只作待核声明，不得作为批准', 'PR 自述不得作为批准'],
+    ['常规审查', '常规审查'],
+    ['增强审查', '增强审查'],
+    ['敏感变更', '敏感变更'],
+    ['ael pin', 'ael pin 复验'],
+  ];
+  for (const [required, label] of requirements) if (!source.includes(required)) errors.add(template + ' missing ' + label);
+  const decisions = source.split(/\r?\n/u).filter((line) => /^\s*[-*]\s+[^｜\r\n]+｜[^｜\r\n]+｜(?:单向门|双向门)/u.test(line));
+  if (decisions.length === 0) errors.add(template + ' missing decision row');
+  else if (decisions.length > 5) errors.add(template + ' 关键决策超过 5 条');
 }
 
-const dir = process.argv[2] === '--pr' ? undefined : process.argv[2];
 function hostList() {
   const { providers, fixedEndpoints } = topology().egress;
   const hosts = new Set<string>();
@@ -66,20 +96,96 @@ function hostList() {
     .map((host) => '- `' + host + '`')
     .join('\n');
 }
-if (!dir && process.argv[2] !== '--pr') {
-  checkCommands(['CONTRIBUTING.md', 'docs/engineering.md', 'docs/native-web.md', 'docs/compatibility.md', 'tests/agent-eval/README.md']);
+
+function section(markdown: string, heading: string): string | undefined {
+  const lines = markdown.replaceAll('\r\n', '\n').split('\n');
+  const index = lines.findIndex((line) => line.trim() === heading);
+  if (index < 0) return undefined;
+  const depth = heading.match(/^#+/u)?.[0].length ?? 0;
+  let end = lines.length;
+  for (let lineIndex = index + 1; lineIndex < lines.length; lineIndex++) {
+    const marker = /^(#+)\s/u.exec(lines[lineIndex] ?? '');
+    if (marker && (marker[1]?.length ?? 0) <= depth) {
+      end = lineIndex;
+      break;
+    }
+  }
+  return lines
+    .slice(index + 1, end)
+    .join('\n')
+    .trim();
+}
+
+function normalize(path: string) {
+  return path.replaceAll('\\', '/');
+}
+
+function uniqueFiles(paths: string[]) {
+  return [...new Set(paths.map(normalize))].filter((path) => existsSync(path)).sort();
+}
+
+function localMarkdownFiles() {
+  return uniqueFiles([
+    ...globSync('*.md'),
+    ...globSync('docs/*.md'),
+    ...globSync('docs/**/*.md'),
+    ...globSync('.github/*.md'),
+    ...globSync('.github/**/*.md'),
+    ...globSync('scripts/**/AGENTS.md'),
+    ...globSync('src/**/AGENTS.md'),
+    ...globSync('tests/**/AGENTS.md'),
+  ]);
+}
+
+function decode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function checkLocalLink(file: string, href: string, currentHeadings: HeadingData[]) {
+  if (href.startsWith(legacyWiki)) {
+    errors.add(file + ' still links migrated Wiki ' + href);
+    return;
+  }
+  if (href === '' || /^[a-z][a-z0-9+.-]*:/iu.test(href) || href.startsWith('//')) return;
+  const root = resolve('.');
+  const hashIndex = href.indexOf('#');
+  const beforeHash = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
+  const rawAnchor = hashIndex >= 0 ? href.slice(hashIndex + 1) : undefined;
+  const targetPart = decode((beforeHash.split('?')[0] ?? '').trim());
+  const anchor = rawAnchor === undefined || rawAnchor === '' ? undefined : decode(rawAnchor);
+  const targetFile =
+    targetPart === '' ? resolve(file) : targetPart.startsWith('/') ? resolve(root, '.' + targetPart) : resolve(dirname(file), targetPart);
+  const repoRelative = relative(root, targetFile);
+  if (repoRelative.startsWith('..') || isAbsolute(repoRelative)) {
+    errors.add(file + ' local link escapes repository ' + href);
+    return;
+  }
+  if (!existsSync(targetFile)) {
+    errors.add(file + ' broken local link ' + href);
+    return;
+  }
+  if (!anchor || !targetFile.toLowerCase().endsWith('.md')) return;
+  const targetPath = normalize(repoRelative);
+  const headings = targetPath === normalize(file) ? currentHeadings : parse(targetPath, false).headings;
+  if (!headings.some((heading) => heading.id === anchor)) errors.add(file + ' broken local anchor ' + href);
+}
+
+function checkLocalDocumentation() {
+  const docs = localMarkdownFiles();
+  checkCommands(uniqueFiles(['README.md', 'README.en.md', 'CONTRIBUTING.md', 'tests/agent-eval/README.md', ...globSync('docs/**/*.md')]));
   const guide = readFileSync('docs/clash.md', 'utf8');
   const rules = [...guide.matchAll(/^DOMAIN,([^,\s]+),[^,\r\n]+$/gmu)].map((match) => '- `' + match[1] + '`');
   if (rules.sort().join('\n') !== hostList()) errors.add('docs/clash.md host list changed. Run node scripts/check-wiki.ts --hosts');
-}
-if (dir === '--hosts') console.log(hostList());
-else if (dir) {
-  const pages = new Map<string, ReturnType<typeof parse>>();
-  for (const f of readdirSync(dir, { withFileTypes: true })) {
-    if (f.isFile() && f.name.endsWith('.md')) pages.set(f.name.slice(0, -3), parse(f.name, join(dir, f.name), true));
-  }
+  const safety = readFileSync('docs/safety.md', 'utf8');
+  if (section(safety, '## 预设出网主机') !== hostList())
+    errors.add('docs/safety.md host list changed. Run node scripts/check-wiki.ts --hosts');
   const packageName = JSON.parse(readFileSync('package.json', 'utf8')).name;
   const operations = ['add', 'why', 'update', 'remove'];
+  parse('docs/usage.md', false);
   const profile = tutorial[0]?.split(' ')[3] ?? '';
   if (
     !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(profile) ||
@@ -88,37 +194,37 @@ else if (dir) {
       (op, i) => tutorial[i] !== ['dsh', 'plugin', '--profile', profile, op, packageName + (op === 'update' ? '@latest' : '')].join(' '),
     )
   ) {
-    errors.add('Usage.md must show scoped installation, inspection, upgrade and removal of the project package');
+    errors.add('docs/usage.md must show scoped installation, inspection, upgrade and removal of the project package');
   }
-  if (!pages.has('Home')) errors.add('Missing Home.md');
-  const inventory = pages.has('Safety')
-    ? readFileSync(join(dir, 'Safety.md'), 'utf8').replaceAll('\r\n', '\n').split('### 预设出网主机\n')[1]?.split('\n### ')[0].trim()
-    : undefined;
-  if (inventory !== hostList()) errors.add('Safety.md host list changed. Run node scripts/check-wiki.ts --hosts');
-  for (const lang of ['', '.en']) {
-    const ref = source + 'docs/configuration' + lang + '.md';
-    if (!pages.get('Configuration')?.links.has(ref)) errors.add('Configuration.md missing ' + ref);
+  for (const file of docs) {
+    const page = parse(file, false);
+    for (const href of page.links) checkLocalLink(file, href, page.headings);
   }
-  function check(file: string, href: string) {
-    const [target, anchor] = decodeURIComponent(href).split('#');
-    if (target.startsWith(source) || target.startsWith(repo + 'tree/main/')) {
-      const path = target.slice(source.length);
-      if (!path || /^(?:[a-z]:|[/\\])|\.\.|\\/iu.test(path) || !existsSync(path)) errors.add(file + ' broken source link ' + href);
-      else if (anchor && path.endsWith('.md') && !parse(path, path, false).headings.some((h) => h.id === anchor))
-        errors.add(file + ' broken source anchor ' + href);
-      return;
-    }
-    if (/^[a-z]+:/iu.test(target) && !target.startsWith(wiki)) return;
-    const page = pages.get(target.replace(wiki, '') || file.slice(0, -3));
-    if (!page || (anchor && !page.headings.some((h) => h.id === anchor))) errors.add(file + ' broken wiki link ' + href);
+  for (const file of uniqueFiles(globSync('.github/ISSUE_TEMPLATE/*.yml'))) {
+    if (readFileSync(file, 'utf8').includes(legacyWiki)) errors.add(file + ' still links migrated Wiki');
   }
-  for (const [name, page] of pages) for (const href of page.links) check(name + '.md', href);
-  for (const file of ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/SECURITY.md', ...globSync('AGENTS*.md')]) {
-    for (const href of parse(file, file, false).links) if (href.startsWith(wiki)) check(file, href);
-  }
-  console.log('Wiki pages checked: ' + pages.size);
+  console.log('Documentation checked: ' + docs.length + ' files');
 }
-if (errors.size) {
-  for (const error of errors) console.error(JSON.stringify(error));
-  process.exitCode = 1;
+
+function report() {
+  if (errors.size) {
+    for (const error of errors) console.error(JSON.stringify(error));
+    process.exitCode = 1;
+  }
+}
+
+const mode = process.argv[2];
+if (mode === '--hosts') console.log(hostList());
+else if (mode === '--pr' || mode === '--pr-template') {
+  const template = process.argv[3];
+  if (!template) errors.add(mode + ' requires a template path');
+  else checkPrTemplate(template, mode === '--pr');
+  report();
+} else if (mode === undefined) {
+  checkPrTemplate('.github/PULL_REQUEST_TEMPLATE.md', false);
+  checkLocalDocumentation();
+  report();
+} else {
+  errors.add('Unknown option ' + mode);
+  report();
 }

@@ -1,0 +1,55 @@
+name: 内部任务
+description: 维护者记录内部工作、范围与验收证据
+title: '[任务] '
+type: task
+body:
+  - type: markdown
+    attributes:
+      value: |
+        仅供维护者记录内部工作。用户问题请选择缺陷、功能或咨询表单。
+        请勿填写密钥、Cookie、个人资料、私有网址或未公开的漏洞细节。
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标与完成条件
+      description: 要解决什么问题，达到什么可观察结果才算完成？
+      placeholder: 描述目标与完成条件
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围与约束
+      description: 可选。填写改动边界、依赖、禁止事项和不处理范围。
+      placeholder: 可选
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 验收证据
+      description: 填写需要运行或提供的实际结果、平台和未覆盖范围。
+      placeholder: 描述验证入口、预期证据和限制
+    validations:
+      required: true
+
+  - type: textarea
+    id: risk
+    attributes:
+      label: 安全、回滚与版本影响
+      description: 可选。填写权限、凭据、出网、费用、持久数据、回滚条件和版本证据。
+      placeholder: 可选
+    validations:
+      required: false
+
+  - type: input
+    id: references
+    attributes:
+      label: 关联资料
+      description: 可选。填写相关文档、议题或提交。
+      placeholder: 可选
+    validations:
+      required: false

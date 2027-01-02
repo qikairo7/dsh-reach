@@ -38,13 +38,13 @@ async function render(chinese: boolean): Promise<string> {
   const lines = chinese
     ? [
         '# 配置字段',
-        '[English](./configuration.en.md) · [配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [返回首页](../README.md)',
+        '[English](./configuration.en.md) · [配置与排障指南](./configuration-guide.md) · [返回首页](../README.md)',
         '按设置页名称、配置键或取值范围查配置时阅读本文。在 DSH profile 中使用表中的扁平键名。`""` 表示空字符串，`[]` 表示空列表。',
         '凭据字段只填引用名。请在设置页保存密钥。',
       ]
     : [
         '# Configuration fields',
-        '[简体中文](./configuration.md) · [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [Back to README](../README.en.md)',
+        '[简体中文](./configuration.md) · [Configuration guide (Chinese)](./configuration-guide.md) · [Back to README](../README.en.md)',
         'Read this page to look up a setting by label, key, or allowed values. Use the flat keys below in your DSH profile. `""` means an empty string and `[]` means an empty list.',
         'Enter only a reference name in credential fields. Save the secret on the settings page.',
       ];

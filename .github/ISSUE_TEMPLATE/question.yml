@@ -1,19 +1,18 @@
 name: 问题咨询
-description: 使用或配置问题咨询
+description: 咨询使用、配置或兼容性问题
 title: '[咨询] '
 labels: [提问]
 body:
   - type: markdown
     attributes:
       value: |
-        请先查看[使用文档](https://github.com/qikairo7/dsh-reach/wiki)并搜索已有议题。
-        这是公开表单。请勿提交密钥、Cookie、个人信息、私有网址或本机路径。疑似安全问题请按[安全说明](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)私下报告。
+        请先查阅[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)、[兼容矩阵](https://github.com/qikairo7/dsh-reach/blob/main/docs/compatibility.md)并搜索已有议题。
+        这是公开表单。请勿提交密钥、Cookie、个人资料、私有网址或本机路径。安全漏洞请通过[私密渠道](https://github.com/qikairo7/dsh-reach/security/advisories/new)报告。
 
   - type: dropdown
     id: question-type
     attributes:
       label: 问题类别
-      description: 选最接近的一类
       options:
         - 使用方式
         - 配置与凭据
@@ -25,23 +24,26 @@ body:
   - type: textarea
     id: question
     attributes:
-      label: 你的问题
-      description: 你想通过哪个入口完成什么操作？具体卡在哪一步？
-      placeholder: 例如：Tavily 的 Key 怎么填？
+      label: 问题
+      description: 想通过哪个入口完成什么操作？具体卡在哪一步？
+      placeholder: 描述目标、操作与实际结果
     validations:
       required: true
 
   - type: textarea
     id: context
     attributes:
-      label: 背景信息
-      description: 请提供相关版本、操作系统、已经尝试的办法和实际结果。
-      placeholder: 例如更换网络模式后仍然无法抓取
+      label: 已尝试的办法
+      description: 可选。填写相关版本、操作系统、已查阅资料和实际结果。
+      placeholder: 可选
     validations:
       required: false
 
-  - type: textarea
-    id: resources
+  - type: input
+    id: references
     attributes:
-      label: 已查阅的资料
-      description: 可选。列出相关文档或已有议题，并说明仍有疑问的地方。
+      label: 相关资料
+      description: 可选。列出相关文档或已有议题。
+      placeholder: 可选
+    validations:
+      required: false

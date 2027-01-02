@@ -106,10 +106,7 @@ ael.Invariant("release_never_leaves_half_published_lock") {
 
 impl.Bind(ref.invariant("release_never_leaves_half_published_lock")) {
     verified_by = [
-        impl.file("tests/web-search-integration.e2e.ts", purpose = "Covers fresh publish, resume after tag or release creation, npm auth preflight, conflict rejection, and sha256 verification.")
-        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
-        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
-        impl.file("tests/release-and-contract-smoke.e2e.ts", purpose = "Preserves the behavioral checks and isolated fixtures used by release.e2e.ts.")
+        impl.file("tests/release-recovery.e2e.ts", purpose = "Drives publish-release preflight and verify-published CLIs offline with temporary repositories and fake GitHub/npm responses, covering fresh-publish and npm-resume preflight decisions, completion, artifact and tag conflict rejection, and post-publish sha256 digest verification.")
         impl.file("scripts/tla/release.tla.ts", purpose = "Checks retry decisions from partial release states, with at most two missing assets.")
         impl.file("scripts/check-tla.ts", purpose = "Requires counterexamples for unsafe or incomplete recovery.")
         impl.file("scripts/tla-runner.ts", purpose = "Checks model compilation, state bounds, completed exploration and counterexamples.")

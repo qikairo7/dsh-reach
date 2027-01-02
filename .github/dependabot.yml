@@ -3,12 +3,11 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: '03:00'
+      interval: cron
+      cronjob: '0 3 * * *'
       timezone: Etc/UTC
     cooldown:
-      default-days: 7
+      default-days: 0
     versioning-strategy: increase-if-necessary
     ignore:
       - dependency-name: tla
@@ -45,12 +44,11 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-      time: '03:00'
+      interval: cron
+      cronjob: '0 3 * * *'
       timezone: Etc/UTC
     cooldown:
-      default-days: 7
+      default-days: 0
     open-pull-requests-limit: 2
     groups:
       actions:

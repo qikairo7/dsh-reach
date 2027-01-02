@@ -105,7 +105,7 @@ export function fetchPinned(url: string, options: PinnedFetchOptions = {}): Prom
         status,
         ok: status >= 200 && status < 300,
         headers: toHeaders(message.headers),
-        body: Readable.toWeb(message),
+        body: Readable.toWeb(message) as ReadableStream<Uint8Array>,
         url: target.href,
         bodyUsed: false,
       });

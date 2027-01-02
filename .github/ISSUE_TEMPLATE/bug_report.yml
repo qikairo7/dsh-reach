@@ -1,18 +1,19 @@
-name: 问题报告
-description: 报告插件使用中的问题
-title: '[问题] '
+name: 缺陷报告
+description: 报告可复现的缺陷或异常行为
+title: '[缺陷] '
 labels: [缺陷]
+type: bug
 body:
   - type: markdown
     attributes:
       value: |
-        请先查看[使用文档](https://github.com/qikairo7/dsh-reach/wiki)并搜索已有议题。
-        这是公开表单。请勿提交密钥、Cookie、个人信息、私有网址或本机路径。疑似安全问题请按[安全说明](https://github.com/qikairo7/dsh-reach/blob/main/.github/SECURITY.md)私下报告。
+        请先查阅[配置文档](https://github.com/qikairo7/dsh-reach/blob/main/docs/configuration.md)、[兼容矩阵](https://github.com/qikairo7/dsh-reach/blob/main/docs/compatibility.md)并搜索已有议题。
+        这是公开表单。请勿提交密钥、Cookie、个人资料、私有网址或本机路径。安全漏洞请通过[私密渠道](https://github.com/qikairo7/dsh-reach/security/advisories/new)报告。
 
   - type: dropdown
     id: area
     attributes:
-      label: 受影响的入口
+      label: 受影响入口
       multiple: true
       options:
         - 网页搜索（web_search）
@@ -25,11 +26,11 @@ body:
       required: true
 
   - type: textarea
-    id: bug-description
+    id: actual
     attributes:
-      label: 问题描述
-      description: 哪个场景受到影响？
-      placeholder: 发生了什么？
+      label: 实际结果与影响
+      description: 发生了什么，出现频率如何，哪些步骤受阻？
+      placeholder: 填写实际返回、错误提示和影响范围
     validations:
       required: true
 
@@ -37,79 +38,36 @@ body:
     id: reproduce
     attributes:
       label: 复现步骤
-      description: 请提供最小复现步骤，用公开示例替换私人输入。
+      description: 使用公开示例，给出最小复现步骤。
       placeholder: |
         1. 选择检索来源与模式
-        2. 用公开关键词执行搜索
-        3. 打开结果并记录异常
+        2. 使用公开关键词执行搜索
+        3. 记录异常结果
     validations:
       required: true
 
   - type: textarea
-    id: expected-behavior
+    id: expected
     attributes:
-      label: 预期行为
-      description: 你期望的结果
+      label: 预期结果
+      placeholder: 描述原本应发生的行为
     validations:
       required: true
 
   - type: textarea
-    id: actual
+    id: environment
     attributes:
-      label: 实际结果与影响
-      description: 给出实际返回或错误提示、出现频率和受阻步骤。若有可用的旧版本或临时解决办法，也请说明。
-    validations:
-      required: true
-
-  - type: input
-    id: dsh-version
-    attributes:
-      label: DSH 版本
-      description: 运行 `dsh --version` 查看
-      placeholder: 无法启动时请填写无法获取
-    validations:
-      required: true
-
-  - type: input
-    id: plugin-version
-    attributes:
-      label: 插件版本
-      description: 插件详情页里的版本，或 `package.json` 的 `version` 字段
-      placeholder: 也可填写提交编号，无法确定时请说明
-    validations:
-      required: true
-
-  - type: input
-    id: os
-    attributes:
-      label: 操作系统
-      placeholder: 例如 Windows 11 / macOS 15 / Ubuntu 24.04
-    validations:
-      required: true
-
-  - type: input
-    id: system-spec
-    attributes:
-      label: 运行环境
-      description: 可选。安装方式、界面类型、来源与网络模式。性能问题可补充硬件信息。
-      placeholder: 例如通过 npm 安装，使用网页设置页，网络模式为自动
+      label: 版本与环境
+      description: 可选。填写 DSH 版本、插件版本、操作系统、安装方式和网络模式。
+      placeholder: 无法启动时请说明已知信息
     validations:
       required: false
 
   - type: textarea
     id: logs
     attributes:
-      label: 报错日志或截图
-      description: 可选。贴报错原文或附截图，先删掉 API Key、Cookie 与登录态。
-      placeholder: 可选
-    validations:
-      required: false
-
-  - type: textarea
-    id: additional-context
-    attributes:
-      label: 补充信息
-      description: 可选。相关后端、设置和其他有帮助的信息
+      label: 日志或截图
+      description: 可选。先移除 API Key、Cookie、登录态与个人路径。
       placeholder: 可选
     validations:
       required: false

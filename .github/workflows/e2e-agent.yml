@@ -38,7 +38,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           install: false
       - id: install
         shell: bash
@@ -55,7 +55,7 @@ jobs:
         run: pnpm e2e:sanitize .e2e/run .e2e/logs .e2e/network*.jsonl
       - name: Upload logic report
         if: always() && steps.sanitize.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: logic-shard-${{ matrix.shard }}-${{ github.run_id }}
           path: |
@@ -77,7 +77,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           install: false
       - shell: bash
         run: pnpm install --frozen-lockfile && pnpm build

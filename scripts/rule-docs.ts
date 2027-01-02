@@ -11,6 +11,7 @@ export const DOC_MAX_LINES = 500;
 
 export const ALLOWED_AGENT_FILES: ReadonlySet<string> = new Set([
   'AGENTS.md',
+  'docs/AGENTS.md',
   'src/AGENTS.md',
   'src/client/AGENTS.md',
   'scripts/AGENTS.md',
@@ -56,7 +57,7 @@ export function instructionFileProblems(path: string): string[] {
     return [
       withFix(
         normalized,
-        '规则或技能入口不在白名单内（仅允许根、src/、src/client/、scripts/ 下的 AGENTS.md）',
+        '规则或技能入口不在白名单内（仅允许根、docs/、src/、src/client/、scripts/ 下的 AGENTS.md）',
         `删除 ${normalized}，把内容整合进对应白名单 AGENTS.md，或在 docs/<主题>.md 编写细则并在根 AGENTS.md 按需阅读表加一行链接`,
       ),
     ];
@@ -67,8 +68,9 @@ export function instructionFileProblems(path: string): string[] {
 export function ruleDocumentProblems(file: string, source: string): string[] {
   const normalized = file.replaceAll('\\', '/');
   const count = lineCount(source);
-  if (ALLOWED_AGENT_FILES.has(normalized)) {
-    const limit = normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
+  if (ALLOWED_AGENT_FILES.has(normalized) || normalized === 'REVIEW.md') {
+    const limit =
+      normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : normalized === 'REVIEW.md' ? REVIEW_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
     if (count > limit) {
       return [
         withFix(

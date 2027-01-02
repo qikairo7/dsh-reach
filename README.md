@@ -12,7 +12,7 @@ DSH-Reach 是一个为 DeepSeek Harness（DSH）打造的多来源网页搜索�
 [![dshq gate](https://img.shields.io/badge/dshq-%E2%89%A599%20gate-2563EB?style=flat-square&labelColor=0F172A)](https://github.com/qikairo7/dsh-reach/blob/main/scripts/verify-dshq.ts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](./LICENSE)
 
-简体中文 · [English](./README.en.md) · [更新日志](./CHANGELOG.md) · [Wiki 文档](https://github.com/qikairo7/dsh-reach/wiki)
+简体中文 · [English](./README.en.md) · [更新日志](./CHANGELOG.md) · [文档指南](./docs/configuration-guide.md)
 
 ## 它能做什么
 
@@ -100,11 +100,11 @@ dsh plugin --profile web update @qikairo7/dsh-reach@latest
 
 ## 更多文档
 
-- [安装、升级与排障](https://github.com/qikairo7/dsh-reach/wiki/Usage)：更新、卸载、发布冷却和常用配置组合。
+- [安装、升级与卸载](./docs/usage.md)：更新、卸载、发布冷却和旧配置迁移。
 - [配置字段](./docs/configuration.md)：键名、默认值和取值范围。
-- [配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration)：来源能力、凭据引用、搜索与抓取策略和网络模式。
-- [安全说明](https://github.com/qikairo7/dsh-reach/wiki/Safety)：数据流向、私网拦截、凭据存储和漏洞报告。
-- [架构决策](https://github.com/qikairo7/dsh-reach/wiki/Decisions)：工程约束与取舍。
+- [配置与排障指南](./docs/configuration-guide.md)：权限划分、凭据与额度、常见配置组合和分层排障。
+- [安全与数据出网](./docs/safety.md)：数据流向、预设主机、私网拦截、凭据边界和漏洞报告。
+- [工程决策](./docs/decisions.md)：工具入口、行为验证、合并发布与维护证据。
 - [参与贡献](./CONTRIBUTING.md)：反馈问题、开发环境和验证命令。
 
 ## 隐私与错误上报

@@ -1,11 +1,8 @@
-name: Wiki
+name: Documentation
 
 on:
-  gollum:
   push:
     branches: [main]
-  schedule:
-    - cron: '17 1 * * *'
   workflow_dispatch:
     inputs:
       target_sha:
@@ -17,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  wiki:
+  docs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -39,17 +36,14 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           install: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
         id: install
-      - shell: bash
-        id: wiki
+      - name: Verify local documentation
+        shell: bash
+        id: docs
         run: |
           set -euo pipefail
-          git clone --depth=1 "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
-          wiki_sha=$(git -C "$RUNNER_TEMP/wiki" rev-parse HEAD)
-          printf 'Wiki %s · source %s\n' "$wiki_sha" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          printf '人工复核范围包括使用场景、安全说明和排障建议。\n' >> "$GITHUB_STEP_SUMMARY"
-          echo "wiki_sha=$wiki_sha" >> "$GITHUB_OUTPUT"
-          pnpm check:wiki "$RUNNER_TEMP/wiki"
+          printf 'Documentation source %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          pnpm check:readme

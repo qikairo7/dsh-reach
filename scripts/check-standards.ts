@@ -42,6 +42,7 @@ const ALLOWED_ROOT_ENTRIES: ReadonlySet<string> = new Set([
   'LICENSE',
   'README.en.md',
   'README.md',
+  'REVIEW.md',
   'assets',
   'config',
   'docs',
@@ -95,7 +96,7 @@ export function isAllowedRepoFile(path: string): boolean {
     return !name.includes('/') && ALLOWED_WORKFLOWS.has(name);
   }
   if (p === '.githooks/commit-msg') return false;
-  if (top === '.githooks') return p === '.githooks/pre-commit';
+  if (top === '.githooks') return p === '.githooks/pre-commit' || p === '.githooks/pre-push';
   return true;
 }
 
@@ -403,7 +404,6 @@ export function standardsProblems(root: string = ROOT): string[] {
     return problems.sort();
   }
   const files = [...new Set(sourcePaths)].filter((file) => !file.split('/').includes('.git') && existsSync(join(root, file)));
-  if (trackedPaths.includes('REVIEW.md')) problems.push('REVIEW.md 已废弃，请删除该文件');
   for (const file of trackedPaths) {
     const rootEntry = file.split('/')[0] ?? '';
     if (!ALLOWED_ROOT_ENTRIES.has(rootEntry)) problems.push(`仓库白名单外根目录或文件：${rootEntry}`);

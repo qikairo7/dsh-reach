@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { instructionFileProblems, ruleDocumentProblems, withFix } from './rule-docs.ts';
+import { checkStagedLintSnapshot, stagedLintFinding } from './staged-lint.ts';
 
 type Violation = { id: string; location: string; message: string; fix: string };
 
@@ -273,7 +274,7 @@ function checkRuleAndSecretFiles(root: string, entries: readonly { status: strin
   }
 }
 
-function withIndexSnapshot(root: string, run: (snapshot: string) => void): void {
+async function withIndexSnapshot(root: string, run: (snapshot: string) => void | Promise<void>): Promise<void> {
   const snapshot = mkdtempSync(join(tmpdir(), 'dsh-precommit-index-'));
   const junction = join(snapshot, 'node_modules');
   try {
@@ -283,7 +284,7 @@ function withIndexSnapshot(root: string, run: (snapshot: string) => void): void 
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     if (existsSync(join(root, 'node_modules'))) symlinkDir(join(root, 'node_modules'), junction);
-    run(snapshot);
+    await run(snapshot);
   } finally {
     if (existsSync(junction)) {
       try {
@@ -300,12 +301,42 @@ function symlinkDir(target: string, link: string): void {
   symlinkSync(target, link, 'junction');
 }
 
-function checkGeneratedAndFormat(
+async function checkStagedLint(root: string, entries: readonly { status: string; path: string }[], violations: Violation[]): Promise<void> {
+  const lintFiles = entries.filter((entry) => entry.status !== 'D' && /\.[cm]?[jt]sx?$/iu.test(entry.path)).map((entry) => entry.path);
+  if (!lintFiles.length) return;
+  let trustedConfig: string;
+  try {
+    trustedConfig = git(['show', 'HEAD:.oxlintrc.json'], root);
+  } catch {
+    violations.push({
+      id: 'lint/oxlint',
+      location: '.oxlintrc.json',
+      message: '无法读取 HEAD 中可信的 Oxlint 配置，已拒绝暂存快检',
+      fix: '确认基线提交包含有效的 .oxlintrc.json 后重新提交；不要绕过钩子',
+    });
+    return;
+  }
+  await withIndexSnapshot(root, async (snapshot) => {
+    const files = lintFiles.filter((path) => existsSync(join(snapshot, path))).sort();
+    if (!files.length) return;
+    const outcome = await checkStagedLintSnapshot(snapshot, files, trustedConfig);
+    if (outcome.kind === 'pass') return;
+    const finding = stagedLintFinding(outcome);
+    violations.push({
+      id: 'lint/oxlint',
+      location: files.slice(0, 3).join(', ') + (files.length > 3 ? ' 等' : ''),
+      message: redactText(finding.message),
+      fix: finding.fix,
+    });
+  });
+}
+
+async function checkGeneratedAndFormat(
   root: string,
   entries: readonly { status: string; path: string }[],
   violations: Violation[],
   details: string[],
-): void {
+): Promise<void> {
   const stagedPaths = new Set(entries.filter((entry) => entry.status !== 'D').map((entry) => entry.path));
   const touched = new Set(entries.map((entry) => entry.path));
   const groups = GENERATION_GROUPS.filter(
@@ -313,7 +344,7 @@ function checkGeneratedAndFormat(
   );
   const prettierFiles = [...stagedPaths].filter((p) => /\.(?:tsx?|json|md|ya?ml|css)$/iu.test(p) && p !== 'pnpm-lock.yaml');
   if (!groups.length && !prettierFiles.length) return;
-  withIndexSnapshot(root, (snapshot) => {
+  await withIndexSnapshot(root, (snapshot) => {
     for (const group of groups) {
       const scriptPath = join(snapshot, 'scripts', group.script);
       if (!existsSync(scriptPath)) {
@@ -355,8 +386,8 @@ function checkGeneratedAndFormat(
     if (prettierFiles.length) {
       const prettierBin = require.resolve('prettier/bin/prettier.cjs');
       const prettierArgs = [prettierBin, '--check'];
-      if (existsSync(join(root, '.prettierignore'))) prettierArgs.push('--ignore-path', join(root, '.prettierignore'));
-      const result = spawn(process.execPath, [...prettierArgs, ...prettierFiles], {
+      if (existsSync(join(snapshot, '.prettierignore'))) prettierArgs.push('--ignore-path', join(snapshot, '.prettierignore'));
+      const result = spawn(process.execPath, [...prettierArgs, '--', ...prettierFiles], {
         cwd: snapshot,
       });
       if (result.status !== 0) {
@@ -429,7 +460,7 @@ function redactText(text: string): string {
     .replace(/([A-Za-z]:\\Users\\[^\\\s]+\\)/giu, '<home>/');
 }
 
-export function runPreCommit(root = process.cwd()): number {
+export async function runPreCommit(root = process.cwd()): Promise<number> {
   const rootDir = git(['rev-parse', '--show-toplevel'], root).trim();
   const entries = stagedEntries(rootDir);
   const violations: Violation[] = [];
@@ -437,10 +468,11 @@ export function runPreCommit(root = process.cwd()): number {
   checkMergeIntegrity(rootDir, violations);
   checkRuleAndSecretFiles(rootDir, entries, violations);
   runGitleaks(rootDir, entries, violations);
-  checkGeneratedAndFormat(rootDir, entries, violations, details);
+  await checkGeneratedAndFormat(rootDir, entries, violations, details);
+  await checkStagedLint(rootDir, entries, violations);
   checkQualityAndBudget(rootDir, violations, details);
   if (!violations.length) {
-    console.log(`pre-commit: PASS（检查暂存文件 ${entries.length} 个，生成/质量/密钥/规则门禁全部通过）`);
+    console.log(`pre-commit: PASS（检查暂存文件 ${entries.length} 个，生成/质量/密钥/规则与 Oxlint 原生快检全部通过）`);
     return 0;
   }
   const dir = mkdtempSync(join(tmpdir(), 'dsh-precommit-'));
@@ -460,7 +492,7 @@ export function runPreCommit(root = process.cwd()): number {
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
   if (mode === '--install') installHooks();
-  else if (mode === undefined || mode === '--staged') process.exitCode = runPreCommit();
+  else if (mode === undefined || mode === '--staged') process.exitCode = await runPreCommit();
   else {
     console.error('用法：node scripts/pre-commit.ts [--install|--staged]');
     process.exitCode = 2;

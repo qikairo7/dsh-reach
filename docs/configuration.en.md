@@ -1,6 +1,6 @@
 # Configuration fields
 
-[简体中文](./configuration.md) · [Configuration guide (Chinese)](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [Back to README](../README.en.md)
+[简体中文](./configuration.md) · [Configuration guide (Chinese)](./configuration-guide.md) · [Back to README](../README.en.md)
 
 Read this page to look up a setting by label, key, or allowed values. Use the flat keys below in your DSH profile. `""` means an empty string and `[]` means an empty list.
 

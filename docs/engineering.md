@@ -1,12 +1,15 @@
 # 工程维护与合并门槛
 
-什么时候读本文：核对 PR 合并权限、规则清单维护或发布验收门槛时阅读本文。
+什么时候读本文：核对 PR 合并权限、规则清单维护、本地 Agent 工具环境或发布验收门槛时阅读本文。
 
 ## 合并工作流
 
 - `.github/workflows/auto-merge.yml` 在 PR 打开、更新、重新打开或转为可评审时运行 `gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto`，向 GitHub 请求启用原生 squash 自动合并。
 - 仓库文件只能证明该工作流存在。原生自动合并是否启用、分支保护要求哪些必过检查、是否要求分支同步或人工批准，均以 GitHub 当前远端设置和检查结果为准。
 - `auto-merge.yml` 只负责发出原生自动合并请求。仓库的确定性检查负责验证质量，合并动作由 GitHub 按实际保护规则执行。
+- 仓库治理要求使用短生命周期分支与小批量变更，每个独立改动意图在分支内保留为单独、可审查的提交，主干只使用 squash 合并。
+- 分支保持与目标分支兼容，合并前复核目标基线；仅在存在冲突或实质偏离时同步目标分支，已推送的共享历史不得强制改写。
+- 提交发生实质变化后须重新运行受影响验证，合并以当前提交的验证结果为准。
 
 ## 本地可见的检查作业
 
@@ -16,6 +19,20 @@
 - `qa-security`（`qa-security.yml`）：Gitleaks 凭据扫描，以及搜索、抓取与安全边界集成套件。
 
 以上名称来自本地工作流定义，不能据此确认远端当前把哪些作业设为必过项。
+
+## 本地 Agent 环境
+
+- `pnpm dev:doctor:tools` 面向本机可用的 CodeGraph 与 Codex，检查 CodeGraph 同步状态、查询结果和本地 MCP 配置。普通贡献者与 CI 不需要该命令或个人 MCP。
+- 新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据。命令失败、索引缺失或会话不可用时先记录缺口，再按根 `AGENTS.md` 的工作流使用 CodeGraph CLI 或回源；不要自动建索引或重建。
+- 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；只读配置继续兼容，经主人授权可增加 `rename_symbol`、`replace_symbol_body` 两项精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。检查输出区分严格只读与精确符号编辑配置，仅核对本地配置，不代表已建立 MCP 实时连接；CLI 健康不能替代会话验证。
+
+## 本地钩子与审查边界
+
+- `.githooks/pre-commit` 仅在本地安装 `core.hooksPath=.githooks` 后运行，检查暂存快照的合并完整性、敏感文件与密钥、生成物与格式、Oxlint 原生规则及变更行预算；它不替代 `pnpm quick`、完整 `pnpm lint` 或 CI。
+- `.githooks/pre-push` 仅对指向当前 clean HEAD 的分支更新执行真实提交范围的敏感路径与密钥特征检查，并直接运行 `pnpm quick` 核对执行前后 HEAD 与工作树状态；不一致或脏树拒绝，不执行未检出分支脚本，不验证远端分支保护或合并状态。
+- 空输入、删除分支与 tag 更新不进入分支校验；首次推送在安全远端名且存在本地跟踪引用时，先核对 fetch 与 push 目标一致，再通过只读 `git ls-remote --heads -- <remote>` 确认真实远端引用，仅排除真实目标确认且本地存在的提交。未配置远端、目标不一致、协议未审查或查询失败时回退完整历史，不依赖本地 upstream 或可能过期的跟踪引用推断远端分支。敏感路径排除 `.env.example` 等模板与 `src/credentials.ts` 等源码文件，实际密钥值仍由内容扫描识别。
+- 人工与独立审查按 [审查边界](../REVIEW.md) 执行。当前仓库没有自动独立审查、OCR 工作流或审查合并门禁；`pr-review.yml` 只汇总检查状态，`eval-llm.yml` 只执行模型联网评测，均不构成审查通过、人工授权或自动合并许可。
+- OCR 的实际覆盖缺口包括不支持 `.k` 与 `.pins` 文件，以及 `partial` 覆盖或 HTTP 429 只能保留 INCOMPLETE、不得给出 PASS。不得将相关配置或产物表述为已执行的 OCR 审查服务。
 
 ## 规则清单与检查
 
@@ -41,6 +58,8 @@
 
 ## 当前门槛
 
-每个手写代码文件最多 500 行。第 501 行会被 `pnpm check:standards` 拒绝。
+源码零注释由 `pnpm check:comments` 硬门禁检查。
+
+Git 已跟踪及未忽略文件中，后缀符合 `scripts/check-standards.ts` 检查范围的文件（JavaScript/TypeScript 及其 `c`、`m`、`x` 变体，以及 CSS、HTML、Shell、PowerShell、Python、K、YAML、TOML、JSON）最多 500 行，按完整物理行计数；第 501 行会被 `pnpm check:standards` 拒绝，`pnpm-lock.yaml` 与 `tests/web-corpus.json` 除外。具体范围与例外以检查器为准；该门槛与变更 diff 行数无关，接近上限应按职责拆分，禁止压行。
 
 自动化质量门槛以静态 Lint、类型检查、契约一致性与公开接口/集成行为测试为准，不设行数覆盖率百分比硬门槛，不以覆盖率百分比代替用户行为验证。

@@ -1,6 +1,6 @@
 # 配置字段
 
-[English](./configuration.en.md) · [配置指南](https://github.com/qikairo7/dsh-reach/wiki/Configuration) · [返回首页](../README.md)
+[English](./configuration.en.md) · [配置与排障指南](./configuration-guide.md) · [返回首页](../README.md)
 
 按设置页名称、配置键或取值范围查配置时阅读本文。在 DSH profile 中使用表中的扁平键名。`""` 表示空字符串，`[]` 表示空列表。
 

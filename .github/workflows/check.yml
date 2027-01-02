@@ -43,7 +43,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           cache: true
           install: false
       - run: pnpm install --frozen-lockfile
@@ -73,7 +73,7 @@ jobs:
       - name: Check AEL contracts
         id: contracts
         shell: bash
-        run: ael check --allow-spec-edit --no-daemon
+        run: pnpm check:ael
       - name: Vet AEL specification
         id: vet
         shell: bash
@@ -104,9 +104,9 @@ jobs:
           p1=$!
           run_lane build bash -c 'pnpm build && pnpm check:dshq' &
           p2=$!
-          run_lane standards bash -c 'pnpm check:standards && pnpm check:readme && pnpm exec oxlint --deny-warnings' &
+          run_lane standards bash -c 'pnpm check:standards && pnpm check:readme && pnpm lint' &
           p3=$!
-          run_lane format bash -c 'pnpm exec prettier --check . && pnpm check:comments' &
+          run_lane format bash -c 'pnpm format:check && pnpm check:comments' &
           p4=$!
           run_lane models pnpm check:tla &
           p5=$!

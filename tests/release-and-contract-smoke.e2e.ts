@@ -6,6 +6,8 @@ import { expect, test } from 'e2e';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const VERIFY_TARBALL = join(ROOT, 'scripts/verify-tarball.ts');
+const OXLINT_BIN = join(ROOT, 'node_modules/oxlint/bin/oxlint');
+const OXLINT_CONFIG = join(ROOT, '.oxlintrc.json');
 const RULE_FIXTURE_FILES = [
   'scripts/check-rules.ts',
   'config/rule-manifest.ts',
@@ -15,6 +17,16 @@ const RULE_FIXTURE_FILES = [
   'tests/security-boundaries.e2e.ts',
   'tests/session-and-state.e2e.ts',
 ] as const;
+const REVIEW_FIXTURE_FILES = ['scripts/check-standards.ts', 'scripts/rule-docs.ts', 'scripts/source-boundary.ts'] as const;
+
+function runOxlint(file: string) {
+  return spawnSync(process.execPath, [OXLINT_BIN, '--config', OXLINT_CONFIG, '--no-ignore', '--format', 'json', file], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 20_000,
+    windowsHide: true,
+  });
+}
 
 function createRuleFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-rule-manifest-'));
@@ -27,6 +39,35 @@ function createRuleFixture() {
   writeFileSync(join(dir, 'docs/rule-manifest.json'), '[]\n');
   writeFileSync(join(dir, 'AGENTS.md'), '# 自定义路由地图\n\n不得由规则生成器改写。\n');
   return dir;
+}
+
+function createReviewFixture(review: string) {
+  mkdirSync(join(ROOT, '.e2e'), { recursive: true });
+  const dir = mkdtempSync(join(ROOT, '.e2e', 'review-policy-'));
+  for (const file of REVIEW_FIXTURE_FILES) {
+    const target = join(dir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(ROOT, file), target);
+  }
+  mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+  mkdirSync(join(dir, 'tests'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+  writeFileSync(join(dir, 'e2e.config.ts'), "export default { tests: ['tests/smoke.e2e.ts'] };\n");
+  writeFileSync(join(dir, 'tests/smoke.e2e.ts'), 'export {};\n');
+  writeFileSync(join(dir, 'REVIEW.md'), review);
+  const init = spawnSync('git', ['init', '--quiet'], { cwd: dir, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  if (init.error) throw init.error;
+  expect(init.status, init.stderr).toBe(0);
+  return dir;
+}
+
+function runStandards(dir: string) {
+  return spawnSync(process.execPath, [join(dir, 'scripts/check-standards.ts')], {
+    cwd: dir,
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+  });
 }
 
 test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'], tags: ['smoke', 'release', 'contract'] }, () => {
@@ -123,24 +164,102 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
     }
   });
 
-  test('契约 oxlint 规则真实拦截单元测试框架与内部模块导入', () => {
+  test('独立审查规则覆盖可信基准、反查、证据与授权边界且不超过 60 行', () => {
+    const source = readFileSync(join(ROOT, 'REVIEW.md'), 'utf8');
+    const lines = source.split(/\r?\n/u).length - Number(/\r?\n$/u.test(source));
+    expect(lines).toBeLessThanOrEqual(60);
+    for (const required of [
+      '可信基准提交',
+      '决策｜备选｜单向门或双向门',
+      '从 diff 反查阈值',
+      '默认',
+      '静默降级',
+      '权限边界',
+      '保障丢失',
+      '行为复核',
+      '安全复核',
+      'OCR 覆盖不完整',
+      'HTTP 429',
+      'R3 变更须人工授权',
+      '没有自动独立审查',
+    ]) {
+      expect(source).toContain(required);
+    }
+  });
+
+  test('文档检查接受 60 行 REVIEW.md 并拒绝第 61 行', () => {
+    const prefix = '# 审查边界\n\n什么时候读本文：审查代码变更时阅读本文。\n';
+    const accepted = createReviewFixture(prefix + '规则\n'.repeat(57));
+    try {
+      const result = runStandards(accepted);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('check-standards: passed');
+    } finally {
+      rmSync(accepted, { recursive: true, force: true });
+    }
+    const rejected = createReviewFixture(prefix + '规则\n'.repeat(58));
+    try {
+      const result = runStandards(rejected);
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('REVIEW.md 超过 60 行上限（实际 61 行）');
+    } finally {
+      rmSync(rejected, { recursive: true, force: true });
+    }
+  });
+
+  test('文档规则白名单接受 docs/AGENTS.md 并拒绝未登记的嵌套规则', () => {
+    const dir = createReviewFixture('# 审查边界\n\n什么时候读本文：审查代码变更时阅读本文。\n规则\n');
+    try {
+      mkdirSync(join(dir, 'docs'), { recursive: true });
+      writeFileSync(join(dir, 'docs/AGENTS.md'), '# 文档规则\n\n修改 docs/ 时阅读本文。\n');
+      const accepted = runStandards(dir);
+      expect(accepted.status, accepted.stderr).toBe(0);
+      mkdirSync(join(dir, 'docs/nested'), { recursive: true });
+      writeFileSync(join(dir, 'docs/nested/AGENTS.md'), '# 嵌套规则\n');
+      const rejected = runStandards(dir);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('仅允许根、docs/、src/、src/client/、scripts/ 下的 AGENTS.md');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('oxlint 精确拦截契约违规与四类冗余写法', () => {
     mkdirSync(join(ROOT, '.e2e'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.e2e', 'tests-'));
     try {
       const bad = join(dir, 'bad.e2e.ts');
       writeFileSync(
         bad,
-        "import { test } from 'node:test';\nimport { foo } from '../src/internal.ts';\ntest('bad', () => { void foo; });\n",
+        "import { test } from 'node:test';\nimport { foo } from '../src/internal.ts';\ntest('bad', () => { void foo; });\nexport const label = 'a' + 'b';\nexport const normalize = (flag: boolean): boolean => flag ? true : false;\nexport function choose(first: boolean, second: boolean): number {\n  if (first) return 1;\n  else {\n    if (second) return 2;\n  }\n  return 0;\n}\nexport function identity<T extends unknown>(value: T): T { return value; }\n",
       );
-      const oxlintBin = join(ROOT, 'node_modules/oxlint/bin/oxlint');
-      const r = spawnSync(process.execPath, [oxlintBin, '--config', join(ROOT, '.oxlintrc.json'), '--no-ignore', bad], {
-        cwd: ROOT,
-        encoding: 'utf8',
-        timeout: 20_000,
-        windowsHide: true,
-      });
-      expect(r.status, r.stdout + r.stderr).not.toBe(0);
-      expect(r.stdout + r.stderr).toContain('no-unit-tests');
+      const r = runOxlint(bad);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      const diagnostics = (JSON.parse(r.stdout) as { diagnostics: Array<{ code: string }> }).diagnostics.map((item) => item.code);
+      expect(diagnostics.sort()).toEqual([
+        'dsh-contract(no-unit-tests)',
+        'dsh-contract(no-unit-tests)',
+        'eslint(no-lonely-if)',
+        'eslint(no-unneeded-ternary)',
+        'eslint(no-useless-concat)',
+        'typescript(no-unnecessary-type-constraint)',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('oxlint 放行四类冗余写法的正常对照', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ai-redundancy-'));
+    try {
+      const control = join(dir, 'normal-control.ts');
+      writeFileSync(
+        control,
+        "export const label = 'ab';\nexport const normalize = (flag: boolean): boolean => Boolean(flag);\nexport function choose(first: boolean, second: boolean): number {\n  if (first) return 1;\n  if (second) return 2;\n  return 0;\n}\nexport function identity<T>(value: T): T { return value; }\n",
+      );
+      const r = runOxlint(control);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect((JSON.parse(r.stdout) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
