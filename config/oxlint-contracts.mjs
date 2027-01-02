@@ -55,7 +55,7 @@ function checkImport(context, node, value, rule) {
     if (!target) return;
     for (const pattern of BUREAUCRACY_PATTERNS) {
       if (value.includes(pattern)) {
-        context.report({ node, messageId: 'forbidden', data: { detail: '禁止使用已废除的审批或覆盖率门禁：' + pattern } });
+        context.report({ node, messageId: 'forbidden', data: { detail: '禁止使用已废除的审批回执、旧自动绿区合并器或覆盖率门禁：' + pattern } });
         return;
       }
     }
@@ -84,6 +84,6 @@ export default {
     'no-unit-tests': makeRule('no-unit-tests', '禁止单元测试与内部模块导入'),
     'cli-process-tests': makeRule('cli-process-tests', '脚本测试只走子进程 CLI'),
     'server-purity': makeRule('server-purity', '服务端禁止子进程'),
-    'no-approval-bureaucracy': makeRule('no-approval-bureaucracy', '禁止审批回执与覆盖率门禁回流'),
+    'no-approval-bureaucracy': makeRule('no-approval-bureaucracy', '禁止审批回执、旧自动绿区合并器与覆盖率门禁回流'),
   },
 };

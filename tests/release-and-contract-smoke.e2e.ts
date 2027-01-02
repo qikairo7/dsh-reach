@@ -250,6 +250,26 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
     }
   });
 
+  test('oxlint 拦截审批回执与旧自动绿区合并器回流', () => {
+    mkdirSync(join(ROOT, '.e2e'), { recursive: true });
+    const dir = mkdtempSync(join(ROOT, '.e2e', 'bureaucracy-'));
+    try {
+      const scriptDir = join(dir, 'scripts');
+      mkdirSync(scriptDir, { recursive: true });
+      const bad = join(scriptDir, 'bad.ts');
+      writeFileSync(
+        bad,
+        "import { gate } from './green-zone.ts';\nimport { verify } from './verifyReceipt.ts';\nexport const value = [gate, verify];\n",
+      );
+      const r = runOxlint(bad);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      const diagnostics = (JSON.parse(r.stdout) as { diagnostics: Array<{ code: string }> }).diagnostics.map((item) => item.code);
+      expect(diagnostics.filter((code) => code === 'dsh-contract(no-approval-bureaucracy)')).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('oxlint 放行四类冗余写法的正常对照', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-ai-redundancy-'));
     try {

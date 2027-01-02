@@ -181,11 +181,11 @@ ael.Decision("e2e_over_unit_mocks") {
 
 ael.Decision("deterministic_auto_merge") {
     title = "Deterministic CI gates drive manual merge readiness"
-    statement = "Pull requests are evaluated read-only from deterministic checks, integration behavior tests, trusted policy and independent review for manual squash merge; workflows never enable auto-merge or execute merges, and pending native auto-merge blocks readiness. Full E2E runs before release and exploratory QA reports do not block release."
-    rationale = "For a single-maintainer project, deterministic checks and independent human review provide verifiable merge readiness without automatic merge writes. Signed multi-role review receipts, red-line file classifications and percentage coverage gates create friction without verifying user-observable behavior."
+    statement = "Pull requests receive read-only path risk classification and deterministic check evaluation for manual confirmation eligibility; risk classification is only a hint and cannot authorize merge. Workflows never enable auto-merge or execute merges, and pending native auto-merge blocks readiness. Full E2E runs before release and exploratory QA reports do not block release."
+    rationale = "For a single-maintainer project, read-only path risk hints, deterministic checks and independent human review provide verifiable merge readiness without automatic merge writes or signed receipts. Automatic green-zone merging and percentage coverage gates create friction without verifying user-observable behavior."
     rejected_alternatives = {
         signed_receipt_approval: "Signed review receipts expire on each new commit and stall delivery."
-        red_line_file_gates: "Path-based red lines block automated refactoring of scripts and workflows."
+        automatic_green_zone_merger: "Automatically merging from green-zone path classification bypasses independent human confirmation and can write without review."
         percentage_coverage_gates: "Percentage targets incentivize trivial tests instead of user-behavior coverage."
         native_auto_merge: "Native auto-merge can race with read-only readiness evaluation and bypass the final manual confirmation step."
     }
