@@ -9,6 +9,12 @@
 | `0.4.0-rc.2`    | 基线   | Windows 两种预设通过 | 当前开发依赖与 README 基线均指向该版本。 |
 | `0.4.1-alpha.1` | 新目标 | Windows 两种预设通过 | 在保留原有范围的基础上精确补充。         |
 
+## 支持层次与边界
+
+- 安装声明：可安装版本以 [package.json](../package.json) 的 `engines.dsh` 和各宿主 peer 范围为准。该范围表达包管理器接受的版本，不表示其中每个宿主版本均已完成运行验收。npm 已发布的 `0.8.4` 包归档在 [#216](https://github.com/qikairo7/dsh-reach/pull/216) 中做过离线严格安装对照，旧 Cordis 范围在共用 `4.3.1-alpha.3` 时触发 `ERESOLVE`，修订后的归档安装成功；此证据只覆盖该安装边界。
+- 实测支持：[#213](https://github.com/qikairo7/dsh-reach/pull/213) 记录了基线与目标版本的历史 Windows 验收。可回读的 [兼容性运行 53265294266](https://github.com/qikairo7/dsh-reach/actions/runs/53265294266) 对提交 `4547b787d739c9a2b7326bceb954dd8ff925ede5` 的目标宿主 `0.4.1-alpha.1`，分别运行 `standard` 和 `ptc` 设置页流程，各通过 3 项；通过结果仅绑定该提交、该宿主和这些流程。当前矩阵以 `config/compatibility.ts` 和后续工作流运行为准。
+- 未验证范围：`engines.dsh` 接受范围内未由对应宿主验收记录覆盖的版本，不能据声明推定已支持。除记录明确列出的 Windows runner 外，其他操作系统未有本项目自动化验收证据。宿主安装、设置页打开与保存、刷新保持之外的流程，以及真实外部服务的可用性、账户额度和计费，均不由上述兼容验收证明。
+
 通过 `node scripts/check-compatibility.ts --matrix` 查看当前 CI 目标。
 
 ## 已发布版本核验
