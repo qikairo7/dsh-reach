@@ -371,7 +371,7 @@ test.describe('PR 审查治理入口', { platforms: ['node'], tags: ['integratio
     }
   });
 
-  test('自动合并评估工作流只读检查、无写权限且不执行合并', () => {
+  test('PR 事件只提供只读反馈，可信合并评估仅由 workflow_run 独立复算', () => {
     const autoRaw = readFileSync(join(ROOT, '.github/workflows/auto-merge.yml'), 'utf8');
     const reviewRaw = readFileSync(join(ROOT, '.github/workflows/pr-review.yml'), 'utf8');
     interface WorkflowView {
@@ -382,49 +382,84 @@ test.describe('PR 审查治理入口', { platforms: ['node'], tags: ['integratio
         {
           if?: string;
           permissions?: Record<string, string>;
-          steps: { run?: string; uses?: string; with?: { ref?: string; name?: string; path?: string } }[];
+          steps: { run?: string; uses?: string; env?: Record<string, string>; with?: { ref?: string; name?: string; path?: string } }[];
         }
       >;
     }
     const auto = parse(autoRaw) as WorkflowView;
     const review = parse(reviewRaw) as WorkflowView;
-    expect(auto.on.pull_request_target.types).toEqual(
+    const feedback = auto.jobs['pr-feedback'];
+    const trusted = auto.jobs['merge-readiness'];
+    const validate = review.jobs['validate-pr-body'];
+    expect(auto.on).not.toHaveProperty('pull_request_target');
+    expect(review.on).not.toHaveProperty('pull_request_target');
+    expect(auto.on.pull_request.types).toEqual(
       expect.arrayContaining(['opened', 'synchronize', 'reopened', 'ready_for_review', 'edited', 'converted_to_draft', 'closed']),
     );
     expect(auto.on.workflow_run.types).toEqual(['completed']);
     expect(auto.on.workflow_run.workflows).toEqual(['check', 'agent-e2e', 'compatibility', 'qa-security', 'pr-review-cards']);
-    expect(auto.on).not.toHaveProperty('pull_request');
+    expect(auto.on.workflow_run.workflows).not.toContain('auto-merge-readiness');
+    expect(review.on.workflow_run.workflows).toEqual(['check']);
+    expect(review.on.workflow_run.workflows).not.toContain('pr-review-cards');
     expect(auto.permissions).toEqual({ checks: 'read', contents: 'read', 'pull-requests': 'read' });
     expect(auto.jobs['revoke-native-auto-merge']).toBeUndefined();
-    expect(auto.jobs['merge-readiness'].permissions).toBeUndefined();
     expect(Object.values(auto.jobs).every((job) => job.permissions === undefined)).toBe(true);
     expect(autoRaw).not.toMatch(/\bwrite\b/u);
     expect(autoRaw).not.toContain('disablePullRequestAutoMerge');
     expect(autoRaw).not.toContain('revoke-native-auto-merge');
-    expect(autoRaw.split('actions/checkout').length - 1).toBe(1);
+    expect(autoRaw.split('actions/checkout').length - 1).toBe(2);
     expect(autoRaw).not.toContain('--auto');
     expect(autoRaw).not.toContain('--admin');
     expect(autoRaw).not.toContain('gh pr merge');
     expect(autoRaw).not.toContain('eval ');
     expect(autoRaw).not.toContain('github.event.pull_request.body');
-    expect(autoRaw).toContain("github.event.pull_request.base.sha || 'main'");
-    expect(autoRaw).toContain('github.event.pull_request.head.sha || github.event.workflow_run.head_sha');
+    expect(autoRaw).not.toContain('github.head_ref');
+    expect(feedback.if).toBe("github.event_name == 'pull_request'");
+    expect(feedback.steps.find((step) => step.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe(
+      '${{ github.event.pull_request.base.sha }}',
+    );
+    const feedbackRuns = feedback.steps.flatMap((step) => step.run ?? []).join('\n');
+    expect(feedbackRuns).toContain('node scripts/pr-review/pr-body.ts');
+    expect(feedbackRuns).toContain('advisory_only=true merge_authorized=false automatic_merge_enabled=false');
+    expect(feedbackRuns).not.toContain('merge-gate.ts');
+    expect(feedbackRuns).not.toContain('GITHUB_OUTPUT');
+    expect(feedbackRuns).not.toContain('eligible_for_manual_confirmation');
+    expect(trusted.if).toBe("github.event_name == 'workflow_run'");
+    expect(trusted.steps.find((step) => step.uses?.startsWith('actions/checkout@'))?.with).toMatchObject({
+      ref: 'main',
+      'persist-credentials': false,
+      'fetch-depth': 1,
+    });
+    expect(JSON.stringify(trusted)).not.toContain('github.event.pull_request');
+    expect(JSON.stringify(trusted)).not.toContain('github.event.workflow_run.pull_requests');
+    const trustedRuns = trusted.steps.flatMap((step) => step.run ?? []).join('\n');
+    expect(trustedRuns).toContain('gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$EVENT_HEAD/pulls?per_page=100"');
+    expect(trustedRuns).toContain('gh api "repos/$GITHUB_REPOSITORY/pulls/$number"');
+    expect(trustedRuns).toContain('[[ "$head" == "$EVENT_HEAD" ]]');
+    expect(trustedRuns).toContain('[[ "$base" == "$checkout_head" ]]');
     expect(autoRaw).toContain('commits/$head/check-runs?per_page=100&filter=latest');
     expect(autoRaw).toContain('--expected-head "$EVENT_HEAD"');
-    expect(autoRaw).toContain('node scripts/pr-review/merge-gate.ts');
+    expect(autoRaw.split('scripts/pr-review/merge-gate.ts').length - 1).toBe(1);
+    expect(trustedRuns).toContain('node scripts/pr-review/merge-gate.ts');
+    expect(trustedRuns).toContain('--github-output "$GITHUB_OUTPUT"');
     expect(review.jobs.cards.if).toContain("github.event_name == 'workflow_run'");
     expect(review.jobs.cards.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(review.jobs.cards.if).not.toContain('pull_request');
+    expect(review.jobs.cards.steps.find((step) => step.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('main');
     expect(review.jobs.cards.steps.some((step) => step.run?.includes('node scripts/pr-review/cards.ts'))).toBe(true);
     const upload = review.jobs.cards.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     expect(upload?.with?.name).toContain('pr-review-cards-');
     expect(upload?.with?.path).toContain('pr-review-cards');
-    expect(review.jobs['validate-pr-body'].if).toContain("github.event_name == 'pull_request_target'");
-    expect(review.jobs['validate-pr-body'].steps.some((step) => step.run?.includes('node scripts/pr-review/pr-body.ts'))).toBe(true);
-    expect(review.on.pull_request_target.types).toContain('edited');
+    expect(validate.if).toBe("github.event_name == 'pull_request'");
+    expect(validate.steps.some((step) => step.run?.includes('node scripts/pr-review/pr-body.ts'))).toBe(true);
+    expect(validate.steps.flatMap((step) => step.run ?? []).join('\n')).not.toContain('merge-gate');
+    expect(review.on.pull_request.types).toEqual(
+      expect.arrayContaining(['opened', 'edited', 'synchronize', 'reopened', 'ready_for_review']),
+    );
     expect(review.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read', 'pull-requests': 'read' });
-    expect(review.jobs['validate-pr-body'].permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
-    expect(review.jobs['validate-pr-body'].steps[0]?.with?.ref).toBe('${{ github.event.pull_request.base.sha }}');
-    expect(auto.jobs['merge-readiness'].steps.some((step) => step.run?.includes('node scripts/pr-review/pr-body.ts'))).toBe(true);
-    expect(auto.jobs['merge-readiness'].steps.some((step) => step.run?.includes('node scripts/pr-review/merge-gate.ts'))).toBe(true);
+    expect(validate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
+    expect(validate.steps[0]?.with?.ref).toBe('${{ github.event.pull_request.base.sha }}');
+    expect(reviewRaw).not.toContain('github.event.pull_request.body');
+    expect(trusted.steps.some((step) => step.run?.includes('node scripts/pr-review/pr-body.ts'))).toBe(true);
   });
 });

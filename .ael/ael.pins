@@ -22,7 +22,7 @@
     "invariant.cloud_fetch_private_isolation": {
       "verifier_files": {
         "tests/network-security/cloud-isolation.ts": {
-          "content_hash": "96d51227786a5e10e74ba98a1a8227526df638c186b496f526991fa64642f511"
+          "content_hash": "923b9710c0a5574e04ec5ec8d2979da0a0ff89dc6b9b9944517b6b9715ea32de"
         },
         "tests/network-security/direct-http.ts": {
           "content_hash": "c080b17c92e70ef24d8c2e3ad514253eaa00c32525989409f817fcd77a152f21"
@@ -94,7 +94,7 @@
     "invariant.manifest_consistency_rule_bindings": {
       "verifier_files": {
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "9fe908376aec72ad42f6f039e95d0acf024df5b3ba891a1b763e31a71dbd28ce"
+          "content_hash": "70a506d9b8f934fd245dfbe22fe1e50057070fd70042570be26a59f9bb3ae0d7"
         }
       }
     },
@@ -169,8 +169,11 @@
     },
     "invariant.review_policy_is_trusted_and_bounded": {
       "verifier_files": {
+        "tests/pr-review-governance.e2e.ts": {
+          "content_hash": "367ae84915efd782f99fb18ce7c157c33b1418b6716b0cacd11d74a27e942caf"
+        },
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "9fe908376aec72ad42f6f039e95d0acf024df5b3ba891a1b763e31a71dbd28ce"
+          "content_hash": "70a506d9b8f934fd245dfbe22fe1e50057070fd70042570be26a59f9bb3ae0d7"
         }
       }
     },
@@ -229,7 +232,7 @@
     "invariant.unofficial_endpoints_never_receive_keys": {
       "verifier_files": {
         "tests/network-security/cloud-isolation.ts": {
-          "content_hash": "96d51227786a5e10e74ba98a1a8227526df638c186b496f526991fa64642f511"
+          "content_hash": "923b9710c0a5574e04ec5ec8d2979da0a0ff89dc6b9b9944517b6b9715ea32de"
         },
         "tests/network-security/direct-http.ts": {
           "content_hash": "c080b17c92e70ef24d8c2e3ad514253eaa00c32525989409f817fcd77a152f21"

@@ -13,6 +13,7 @@ import {
   cloudConfig,
   expectAbsent,
   expectPublicToolFailure,
+  expectWebFetchResult,
 } from '../support/network-security-fixtures.ts';
 import type { CloudProvider } from '../support/network-security-fixtures.ts';
 
@@ -198,6 +199,7 @@ export async function runAllCloudProviderPrivateIsolation() {
 
 export async function runCloudPrivateResultRejection() {
   await withOfflineNetworkGuard(async (attempts) => {
+    const cloudEndpoint = 'https://cloud.example/v2/scrape';
     const metadata = 'http://169.254.169.254/latest/meta-data/';
     await withHostToolRuntime(
       {
@@ -205,7 +207,7 @@ export async function runCloudPrivateResultRejection() {
         dshWebConfig: { fetchProvider: 'firecrawl' },
         fixtures: [
           {
-            url: 'https://cloud.example/v2/scrape',
+            url: cloudEndpoint,
             method: 'POST',
             body: {
               success: true,
@@ -219,7 +221,77 @@ export async function runCloudPrivateResultRejection() {
         expectAbsent(message, PUBLIC_PAGE_TEXT);
         assert.deepEqual(
           outbound.map((record) => record.target),
-          ['https://cloud.example/v2/scrape'],
+          [cloudEndpoint],
+        );
+      },
+    );
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+        dshWebConfig: { fetchProvider: 'firecrawl' },
+        fixtures: [],
+      },
+      async ({ tools, outbound }) => {
+        const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET + '#section' }, 'WEB_BLOCKED_URL');
+        expectAbsent(message, PUBLIC_PAGE_TEXT);
+        assert.equal(outbound.length, 0);
+      },
+    );
+    const echoedFragment = 'provider-echo-fragment';
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+        dshWebConfig: { fetchProvider: 'firecrawl' },
+        fixtures: [
+          {
+            url: cloudEndpoint,
+            method: 'POST',
+            body: {
+              success: true,
+              data: {
+                markdown: PUBLIC_PAGE_TEXT,
+                metadata: { url: PUBLIC_TARGET + '#' + echoedFragment, statusCode: 200 },
+              },
+            },
+          },
+        ],
+      },
+      async ({ execute, outbound }) => {
+        const result = expectWebFetchResult(await execute('web_fetch', { url: PUBLIC_TARGET }));
+        assert.equal(result.url, PUBLIC_TARGET);
+        assert.equal(result.statusCode, 200);
+        assert.equal(result.body.content.includes(PUBLIC_PAGE_TEXT), true);
+        expectAbsent(JSON.stringify(result), echoedFragment);
+        assert.deepEqual(
+          outbound.map((record) => record.target),
+          [cloudEndpoint],
+        );
+      },
+    );
+    await withHostToolRuntime(
+      {
+        pluginConfig: cloudConfig('firecrawl', 'https://cloud.example', ''),
+        dshWebConfig: { fetchProvider: 'firecrawl' },
+        fixtures: [
+          {
+            url: cloudEndpoint,
+            method: 'POST',
+            body: {
+              success: true,
+              data: {
+                markdown: PUBLIC_PAGE_TEXT,
+                metadata: { url: PUBLIC_TARGET + '-different#provider-fragment', statusCode: 200 },
+              },
+            },
+          },
+        ],
+      },
+      async ({ tools, outbound }) => {
+        const message = await expectPublicToolFailure(tools.web_fetch, { url: PUBLIC_TARGET }, 'WEB_BLOCKED_URL');
+        expectAbsent(message, PUBLIC_PAGE_TEXT);
+        assert.deepEqual(
+          outbound.map((record) => record.target),
+          [cloudEndpoint],
         );
       },
     );

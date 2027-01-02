@@ -8,6 +8,8 @@ interface Readiness {
   eligible_for_manual_confirmation: boolean;
   automatic_merge_enabled: boolean;
   manual_confirmation_required: boolean;
+  trusted_green_zone: boolean;
+  body_requires_manual_review: boolean;
   blockers: string[];
   checks: { name: string; state: string }[];
 }
@@ -101,6 +103,8 @@ test.describe('合并资格只读评估', { platforms: ['node'], tags: ['integra
       expect(blank.report?.eligible_for_manual_confirmation).toBe(true);
       expect(blank.report?.automatic_merge_enabled).toBe(false);
       expect(blank.report?.manual_confirmation_required).toBe(true);
+      expect(blank.report?.trusted_green_zone).toBe(true);
+      expect(blank.report?.body_requires_manual_review).toBe(false);
 
       const r3Pass = evaluate(fixture, {
         body: [`风险分类：绿区`, `审查头：${head}`, '审查决策：PASS'].join('\n'),
@@ -109,6 +113,7 @@ test.describe('合并资格只读评估', { platforms: ['node'], tags: ['integra
       expect(r3Pass.report?.eligible_for_manual_confirmation).toBe(false);
       expect(r3Pass.report?.automatic_merge_enabled).toBe(false);
       expect(r3Pass.report?.blockers).toContain('trusted-green-policy-required');
+      expect(r3Pass.report?.trusted_green_zone).toBe(false);
 
       const editedFail = evaluate(fixture, {
         body: [`风险分类：绿区`, `审查头：${head}`, '审查决策：FAIL'].join('\n'),
