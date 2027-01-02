@@ -319,7 +319,7 @@ async function runGit(repo: string, args: readonly string[], timeout = READ_TIME
   };
 }
 
-async function ghJson(args: readonly string[]): Promise<unknown> {
+async function ghJson(args: readonly ['api', ...string[]]): Promise<unknown> {
   const result = await runProcess('gh', args, READ_TIMEOUT);
   if (!result.ok) throw new Error(`gh ${args.slice(0, 2).join(' ')} 失败（exit ${result.status ?? 'unknown'}）`);
   return JSON.parse(result.stdout) as unknown;
@@ -405,23 +405,23 @@ async function readFacts(
     }
     return pages;
   };
-  const repositoryRaw = await ghJson([base]);
-  const mainRef = await ghJson([`${base}/git/ref/heads/main`]);
-  const prRaw = await ghJson([`${base}/pulls/${prNumber}`]);
+  const repositoryRaw = await ghJson(['api', base]);
+  const mainRef = await ghJson(['api', `${base}/git/ref/heads/main`]);
+  const prRaw = await ghJson(['api', `${base}/pulls/${prNumber}`]);
   const filesRaw = await readArrayPages(`pulls/${prNumber}/files`, MAX_FILES);
   const checksRaw = await readCheckPages();
   const reviewsRaw = await readArrayPages(`pulls/${prNumber}/reviews`, MAX_REVIEWS);
   const reviewsParsed = parseReviews(reviewsRaw);
   const commitsRaw = await readArrayPages(`pulls/${prNumber}/commits`, MAX_COMMITS);
   let triggerRun: unknown = null;
-  if (runId > 0) triggerRun = await ghJson([`${base}/actions/runs/${runId}`]);
+  if (runId > 0) triggerRun = await ghJson(['api', `${base}/actions/runs/${runId}`]);
   const runs: unknown[] = [];
   for (const path of Object.values(REQUIRED_WORKFLOWS)) {
     const group = await readRunGroup(repository, path, head, prNumber);
     if (group.total < 0) runs.push(null);
     else runs.push(...group.raw);
   }
-  const protection = await ghJson([`${base}/branches/main/protection`]);
+  const protection = await ghJson(['api', `${base}/branches/main/protection`]);
   const permissions: Record<string, unknown> = {};
   for (const login of reviewPermissionLogins(reviewsParsed.reviews)) {
     const matches = reviewsParsed.reviews.filter((review) => review.login?.toLowerCase() === login.toLowerCase());
@@ -436,8 +436,8 @@ async function readFacts(
       permissions[String(ids[0])] = null;
     }
   }
-  const liveMain = await ghJson([`${base}/git/ref/heads/main`]);
-  const livePull = await ghJson([`${base}/pulls/${prNumber}`]);
+  const liveMain = await ghJson(['api', `${base}/git/ref/heads/main`]);
+  const livePull = await ghJson(['api', `${base}/pulls/${prNumber}`]);
   const filesParsed = fileItems(filesRaw);
   const tier = classifyRiskTier(filesParsed.items);
   const proof =

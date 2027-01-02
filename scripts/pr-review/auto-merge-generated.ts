@@ -18,7 +18,7 @@ interface CommandResult {
 }
 
 type RunCommand = (command: string, args: readonly string[], timeout: number) => Promise<CommandResult>;
-type ReadApi = (args: readonly string[]) => Promise<unknown>;
+type ReadApi = (args: readonly ['api', ...string[]]) => Promise<unknown>;
 
 const GENERATOR_BY_PATH: Readonly<Record<string, string>> = {
   'docs/configuration.en.md': 'scripts/config-reference.ts',

@@ -56,7 +56,7 @@ if (args[0] === 'pr' && args[1] === 'merge') {
 }
 const rawIndex = args.findIndex((value) => value.startsWith('repos/') || value.startsWith('users/'));
 const raw = args[rawIndex];
-if (!raw) {
+if (args[0] !== 'api' || !raw || rawIndex !== args.length - 1) {
   process.stderr.write('unexpected gh call: ' + args.join(' ') + '\n');
   process.exit(2);
 }
