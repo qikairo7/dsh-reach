@@ -15,6 +15,7 @@ interface PushUpdate {
 const MAX_INPUT_BYTES = 1024 * 1024;
 const MAX_GIT_OUTPUT = 128 * 1024 * 1024;
 const MAX_FINDINGS = 20;
+const SAFE_REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const DIFF_FLAGS = '--root --no-commit-id --no-color --no-ext-diff --no-textconv --unified=0 --diff-filter=ACMR -p -r -m'.split(' ');
 const SECRET_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ['OpenAI 或兼容服务密钥', /\bsk[-_](?:live|proj|ant|svcacct)[-_][A-Za-z0-9_-]{20,}\b/u],
@@ -136,9 +137,61 @@ function commitExists(cwd: string, oid: string): boolean {
   return result.status === 0 && result.stdout.toString('ascii').trim() === 'commit';
 }
 
+function isSafeRemoteUrl(url: string): boolean {
+  if (url === '' || url.startsWith('-') || /[\0\r\n]/u.test(url) || url.includes('::')) return false;
+  if (/^(?:https?|ssh|git|file):\/\//iu.test(url)) return true;
+  if (/^[A-Za-z]:[\\/]/u.test(url) || /^[\\/]/u.test(url) || /^\.{1,2}[\\/]/u.test(url)) return true;
+  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^\s]+$/u.test(url)) return true;
+  return /^[A-Za-z0-9._-]+(?:[\\/][A-Za-z0-9._-]+)*$/u.test(url);
+}
+
+function remoteUrls(cwd: string, remoteName: string, push: boolean): string[] | undefined {
+  const result = git(cwd, ['remote', 'get-url', ...(push ? ['--push'] : []), '--all', '--', remoteName]);
+  if (result.status !== 0) return undefined;
+  try {
+    const urls = decodeUtf8(result.stdout, '远端 URL 输出')
+      .split(/\r?\n/u)
+      .filter((line) => line !== '');
+    return urls.length > 0 ? urls : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasRemoteTrackingRefs(cwd: string, remoteName: string): boolean {
+  const result = git(cwd, ['for-each-ref', '--count=1', '--format=%(refname)', `refs/remotes/${remoteName}/`]);
+  return result.status === 0 && result.stdout.length > 0;
+}
+
+function confirmedRemoteTips(cwd: string, remoteName: string, oidLength: number): string[] {
+  if (!SAFE_REMOTE_NAME.test(remoteName) || !hasRemoteTrackingRefs(cwd, remoteName)) return [];
+  const fetchUrls = remoteUrls(cwd, remoteName, false);
+  const pushUrls = remoteUrls(cwd, remoteName, true);
+  if (fetchUrls?.length !== 1 || pushUrls?.length !== 1 || fetchUrls[0] !== pushUrls[0]) return [];
+  if (!isSafeRemoteUrl(fetchUrls[0] ?? '')) return [];
+  const result = git(cwd, ['ls-remote', '--heads', '--', remoteName]);
+  if (result.status !== 0) return [];
+  let output: string;
+  try {
+    output = decodeUtf8(result.stdout, 'git ls-remote 输出');
+  } catch {
+    return [];
+  }
+  const tips = new Set<string>();
+  for (const line of output.split(/\r?\n/u)) {
+    if (line === '') continue;
+    const match = /^([0-9a-f]+)\trefs\/heads\/.+$/u.exec(line);
+    const tip = match?.[1] ?? '';
+    if (!isOid(tip, oidLength)) return [];
+    if (commitExists(cwd, tip)) tips.add(tip);
+  }
+  return [...tips];
+}
+
 function firstPushRange(cwd: string, head: string, oidLength: number, remoteName: string): string[] {
-  const safeRemote = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(remoteName);
-  const args = safeRemote ? ['--reverse', '--topo-order', head, '--not', `--remotes=${remoteName}`] : ['--reverse', '--topo-order', head];
+  const confirmed = confirmedRemoteTips(cwd, remoteName, oidLength);
+  const args = ['--reverse', '--topo-order', head];
+  if (confirmed.length > 0) args.push('--not', ...confirmed);
   return revList(cwd, args, oidLength);
 }
 
@@ -181,24 +234,30 @@ function scanCommit(cwd: string, commit: string, findings: string[]): void {
   if (diff.status !== 0) throw new Error(`提交 ${shortOid(commit)} 内容扫描失败`);
   let currentPath = '<未知路径>';
   let lineNumber = 0;
+  let inHunk = false;
   for (const rawLine of decodeUtf8(diff.stdout, 'Git 差异输出').split('\n')) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (line.startsWith('diff --git ')) {
       currentPath = '<未知路径>';
       lineNumber = 0;
+      inHunk = false;
       continue;
     }
-    if (line.startsWith('+++ ') && !line.startsWith('+++ /dev/null')) {
-      const rawPath = line.slice(4).trim();
-      currentPath = rawPath.startsWith('b/') ? rawPath.slice(2) : rawPath;
+    if (!inHunk && line.startsWith('+++ ')) {
+      if (!line.startsWith('+++ /dev/null')) {
+        const rawPath = line.slice(4).trim();
+        currentPath = rawPath.startsWith('b/') ? rawPath.slice(2) : rawPath;
+      }
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(line);
     if (hunk) {
+      inHunk = true;
       lineNumber = Number(hunk[1]);
       continue;
     }
-    if (line.startsWith('+') && !line.startsWith('+++')) {
+    if (!inHunk) continue;
+    if (line.startsWith('+')) {
       const body = line.slice(1);
       for (const [label, pattern] of SECRET_PATTERNS) {
         if (!pattern.test(body)) continue;

@@ -265,6 +265,28 @@ test.describe('pre-push 本地门禁', { platforms: ['node'], tags: ['integratio
     });
   });
 
+  test('scripts/pre-push.ts 放行 hunk 内 ++ 开头的安全新增行', { timeout: 120_000 }, () => {
+    withFixture((fixture) => {
+      const base = oid(fixture.repo, 'HEAD');
+      const head = commitFiles(fixture.repo, { 'notes.txt': '++ safe\n++ /dev/null safe\n' }, 'safe plus lines');
+      const result = runScript(fixture, `refs/heads/main ${head} refs/heads/main ${base}\n`);
+      expect(result.status, result.stderr).toBe(0);
+      expect(quickRuns(fixture.quickLog)).toBe(1);
+    });
+  });
+
+  test('scripts/pre-push.ts 拒绝 hunk 内 ++ 开头的密钥新增行', { timeout: 120_000 }, () => {
+    withFixture((fixture) => {
+      const base = oid(fixture.repo, 'HEAD');
+      const synthetic = ['ghp', 'A'.repeat(36)].join('_');
+      const content = `++ token=${synthetic}\n++ /dev/null token=${synthetic}\n`;
+      const head = commitFiles(fixture.repo, { 'notes.txt': content }, 'secret plus lines');
+      const result = runScript(fixture, `refs/heads/main ${head} refs/heads/main ${base}\n`);
+      expect(result.status, result.stderr).not.toBe(0);
+      expect(quickRuns(fixture.quickLog)).toBe(0);
+    });
+  });
+
   test('scripts/pre-push.ts 对空输入、tag 与分支删除跳过分支检查', { timeout: 120_000 }, () => {
     withFixture((fixture) => {
       const base = oid(fixture.repo, 'HEAD');
@@ -306,9 +328,53 @@ test.describe('pre-push 本地门禁', { platforms: ['node'], tags: ['integratio
     );
   });
 
-  test('scripts/pre-push.ts 未知远端首次推送回退完整历史', { timeout: 120_000 }, () => {
+  test('scripts/pre-push.ts 不信任过期跟踪引用并核对真实远端引用', { timeout: 180_000 }, () => {
     withFixture(
       (fixture) => {
+        const stale = oid(fixture.repo, 'refs/remotes/origin/main');
+        gitOk(fixture.repo, ['switch', '--quiet', '-c', 'feature']);
+        commitFiles(fixture.repo, { 'feature.txt': 'feature\n' }, 'feature commit');
+        const clean = join(fixture.root, 'clean');
+        mkdirSync(clean, { recursive: true });
+        gitOk(fixture.root, ['init', '--quiet', '--object-format=sha1', '--initial-branch=main', clean]);
+        configureIdentity(clean);
+        commitFiles(clean, { 'clean.txt': 'clean\n' }, 'clean root');
+        gitOk(clean, ['remote', 'add', 'origin', fixture.remote]);
+        gitOk(clean, ['push', '--quiet', '--no-verify', '--force', 'origin', 'main']);
+        gitOk(fixture.repo, ['fetch', '--quiet', 'origin', 'refs/heads/main:refs/remotes/origin/temp']);
+        gitOk(fixture.repo, ['update-ref', 'refs/remotes/origin/main', stale]);
+        expect(oid(fixture.repo, 'refs/remotes/origin/main')).toBe(stale);
+        const result = runPush(fixture, ['-u', 'origin', 'feature']);
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(quickRuns(fixture.quickLog)).toBe(0);
+        expect(optionalOid(fixture.remote, 'refs/heads/feature')).toBeUndefined();
+      },
+      { baselineFiles: { '.env.production': 'EXAMPLE=1\n' } },
+    );
+  });
+
+  test('scripts/pre-push.ts 在 pushurl 与 fetch URL 不一致时回退完整历史', { timeout: 180_000 }, () => {
+    withFixture(
+      (fixture) => {
+        const pushRemote = join(fixture.root, 'push.git');
+        gitOk(fixture.root, ['init', '--quiet', '--bare', pushRemote]);
+        gitOk(fixture.repo, ['remote', 'set-url', '--push', 'origin', pushRemote]);
+        gitOk(fixture.repo, ['switch', '--quiet', '-c', 'feature']);
+        commitFiles(fixture.repo, { 'feature.txt': 'feature\n' }, 'feature commit');
+        const result = runPush(fixture, ['-u', 'origin', 'feature']);
+        expect(result.status, result.stderr).not.toBe(0);
+        expect(quickRuns(fixture.quickLog)).toBe(0);
+        expect(optionalOid(pushRemote, 'refs/heads/feature')).toBeUndefined();
+      },
+      { baselineFiles: { '.env.production': 'EXAMPLE=1\n' } },
+    );
+  });
+
+  test('scripts/pre-push.ts 未知远端不信任本地同名跟踪引用并回退完整历史', { timeout: 120_000 }, () => {
+    withFixture(
+      (fixture) => {
+        const base = oid(fixture.repo, 'HEAD');
+        gitOk(fixture.repo, ['update-ref', 'refs/remotes/unknown/main', base]);
         gitOk(fixture.repo, ['switch', '--quiet', '-c', 'feature']);
         const head = commitFiles(fixture.repo, { 'feature.txt': 'feature\n' }, 'feature commit');
         const input = `refs/heads/feature ${head} refs/heads/feature ${ZERO_SHA1}\n`;
