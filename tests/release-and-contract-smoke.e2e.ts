@@ -207,6 +207,23 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
     }
   });
 
+  test('文档规则白名单接受 docs/AGENTS.md 并拒绝未登记的嵌套规则', () => {
+    const dir = createReviewFixture('# 审查边界\n\n什么时候读本文：审查代码变更时阅读本文。\n规则\n');
+    try {
+      mkdirSync(join(dir, 'docs'), { recursive: true });
+      writeFileSync(join(dir, 'docs/AGENTS.md'), '# 文档规则\n\n修改 docs/ 时阅读本文。\n');
+      const accepted = runStandards(dir);
+      expect(accepted.status, accepted.stderr).toBe(0);
+      mkdirSync(join(dir, 'docs/nested'), { recursive: true });
+      writeFileSync(join(dir, 'docs/nested/AGENTS.md'), '# 嵌套规则\n');
+      const rejected = runStandards(dir);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('仅允许根、docs/、src/、src/client/、scripts/ 下的 AGENTS.md');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('oxlint 精确拦截契约违规与四类冗余写法', () => {
     mkdirSync(join(ROOT, '.e2e'), { recursive: true });
     const dir = mkdtempSync(join(ROOT, '.e2e', 'tests-'));

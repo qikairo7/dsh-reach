@@ -14,4 +14,4 @@ gh repo view --json description,repositoryTopics,homepageUrl
 
 #### 读者入口
 
-初次安装请看[使用说明](https://github.com/qikairo7/dsh-reach/wiki/Usage)。调整来源前，先查[配置参考](https://github.com/qikairo7/dsh-reach/wiki/Configuration)和[安全边界](https://github.com/qikairo7/dsh-reach/wiki/Safety)。
+初次安装请看[使用说明](../docs/usage.md)。调整来源前，先查[配置字段](../docs/configuration.md)和[安全与数据出网](../docs/safety.md)。
