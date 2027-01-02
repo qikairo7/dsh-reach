@@ -130,6 +130,7 @@ ael.Component("repository_scripts") {
         ref.invariant("portable_maintenance_evidence")
 
         ref.invariant("manifest_consistency_rule_bindings")
+        ref.invariant("review_policy_is_trusted_and_bounded")
 
     ]
     uses = [ref.component("build_config"), ref.component("core_runtime"), ref.component("host_entry"), ref.component("settings_page")]

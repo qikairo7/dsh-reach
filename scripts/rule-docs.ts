@@ -67,8 +67,9 @@ export function instructionFileProblems(path: string): string[] {
 export function ruleDocumentProblems(file: string, source: string): string[] {
   const normalized = file.replaceAll('\\', '/');
   const count = lineCount(source);
-  if (ALLOWED_AGENT_FILES.has(normalized)) {
-    const limit = normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
+  if (ALLOWED_AGENT_FILES.has(normalized) || normalized === 'REVIEW.md') {
+    const limit =
+      normalized === 'AGENTS.md' ? ROOT_AGENTS_MAX_LINES : normalized === 'REVIEW.md' ? REVIEW_MAX_LINES : LOCAL_AGENTS_MAX_LINES;
     if (count > limit) {
       return [
         withFix(

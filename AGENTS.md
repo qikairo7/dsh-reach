@@ -33,6 +33,7 @@
 - 改规则或执行器时从 `config/rule-manifest.ts` 追踪锚点。
 - 改宿主版本范围时读 [兼容矩阵](docs/compatibility.md)。
 - 提交 PR、核对合并条件或准备发布时读 [工程维护](docs/engineering.md)。
+- 代码审查、复审或 PR 意见裁决时读 [审查边界](REVIEW.md)。
 
 ## 本地 Agent 工作流
 

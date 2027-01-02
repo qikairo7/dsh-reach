@@ -17,6 +17,7 @@ const RULE_FIXTURE_FILES = [
   'tests/security-boundaries.e2e.ts',
   'tests/session-and-state.e2e.ts',
 ] as const;
+const REVIEW_FIXTURE_FILES = ['scripts/check-standards.ts', 'scripts/rule-docs.ts', 'scripts/source-boundary.ts'] as const;
 
 function runOxlint(file: string) {
   return spawnSync(process.execPath, [OXLINT_BIN, '--config', OXLINT_CONFIG, '--no-ignore', '--format', 'json', file], {
@@ -38,6 +39,35 @@ function createRuleFixture() {
   writeFileSync(join(dir, 'docs/rule-manifest.json'), '[]\n');
   writeFileSync(join(dir, 'AGENTS.md'), '# 自定义路由地图\n\n不得由规则生成器改写。\n');
   return dir;
+}
+
+function createReviewFixture(review: string) {
+  mkdirSync(join(ROOT, '.e2e'), { recursive: true });
+  const dir = mkdtempSync(join(ROOT, '.e2e', 'review-policy-'));
+  for (const file of REVIEW_FIXTURE_FILES) {
+    const target = join(dir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(ROOT, file), target);
+  }
+  mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+  mkdirSync(join(dir, 'tests'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n');
+  writeFileSync(join(dir, 'e2e.config.ts'), "export default { tests: ['tests/smoke.e2e.ts'] };\n");
+  writeFileSync(join(dir, 'tests/smoke.e2e.ts'), 'export {};\n');
+  writeFileSync(join(dir, 'REVIEW.md'), review);
+  const init = spawnSync('git', ['init', '--quiet'], { cwd: dir, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  if (init.error) throw init.error;
+  expect(init.status, init.stderr).toBe(0);
+  return dir;
+}
+
+function runStandards(dir: string) {
+  return spawnSync(process.execPath, [join(dir, 'scripts/check-standards.ts')], {
+    cwd: dir,
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+  });
 }
 
 test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'], tags: ['smoke', 'release', 'contract'] }, () => {
@@ -131,6 +161,49 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
       expect(missingAnchor.stderr).toContain('不存在');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('独立审查规则覆盖可信基准、反查、证据与授权边界且不超过 60 行', () => {
+    const source = readFileSync(join(ROOT, 'REVIEW.md'), 'utf8');
+    const lines = source.split(/\r?\n/u).length - Number(/\r?\n$/u.test(source));
+    expect(lines).toBeLessThanOrEqual(60);
+    for (const required of [
+      '可信基准提交',
+      '决策｜备选｜单向门或双向门',
+      '从 diff 反查阈值',
+      '默认',
+      '静默降级',
+      '权限边界',
+      '保障丢失',
+      '行为复核',
+      '安全复核',
+      'OCR 覆盖不完整',
+      'HTTP 429',
+      'R3 变更须人工授权',
+      '没有自动独立审查',
+    ]) {
+      expect(source).toContain(required);
+    }
+  });
+
+  test('文档检查接受 60 行 REVIEW.md 并拒绝第 61 行', () => {
+    const prefix = '# 审查边界\n\n什么时候读本文：审查代码变更时阅读本文。\n';
+    const accepted = createReviewFixture(prefix + '规则\n'.repeat(57));
+    try {
+      const result = runStandards(accepted);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('check-standards: passed');
+    } finally {
+      rmSync(accepted, { recursive: true, force: true });
+    }
+    const rejected = createReviewFixture(prefix + '规则\n'.repeat(58));
+    try {
+      const result = runStandards(rejected);
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('REVIEW.md 超过 60 行上限（实际 61 行）');
+    } finally {
+      rmSync(rejected, { recursive: true, force: true });
     }
   });
 
