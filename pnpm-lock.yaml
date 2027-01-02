@@ -230,8 +230,8 @@ importers:
         specifier: 0.0.5-beta.2
         version: 0.0.5-beta.2(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))
       '@e2e-dev/web':
-        specifier: 0.18.0-beta.2
-        version: 0.18.0-beta.2(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))
+        specifier: 0.18.0-nightly-20270102031210
+        version: 0.18.0-nightly-20270102031210(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))
       '@jridgewell/trace-mapping':
         specifier: 0.3.31
         version: 0.3.31
@@ -527,19 +527,25 @@ packages:
     peerDependencies:
       '@e2e-dev/core': 0.27.0-beta.2
 
+  '@e2e-dev/dom@0.0.1-nightly-20270102031210':
+    resolution: {integrity: sha512-JoXbPNAwbqVeo2vnkmfCEDb4VSjwIQhlV8IaB4PoAgfFVij6+xE3jRCXPrTFbiPqJ/yJ999QSYdfRURA/oJftg==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      '@e2e-dev/core': 0.27.0-nightly-20270102031210
+
   '@e2e-dev/html-reporter@0.0.5-beta.2':
     resolution: {integrity: sha512-wH7VEad6fmS3HgiFGdumuzrCjjvArM7LR2t1sc/s2Zvs6USktm4jDrjtY80txFAmyhRMxhesQqIILNmfaGHgDw==}
     engines: {node: ^22.22.3 || >=24.8.0}
     peerDependencies:
       e2e: 0.27.0-beta.2
 
-  '@e2e-dev/web@0.18.0-beta.2':
-    resolution: {integrity: sha512-ZHvb8aNubcVSqudlpWZoJCN258nD2CHavuEbFEyYo47YPS7OdesfCuiya5A4L4Y9MWsrA9L5Zuo0MiiVrdlzYw==}
+  '@e2e-dev/web@0.18.0-nightly-20270102031210':
+    resolution: {integrity: sha512-lV8LEsKaBVMt/3jzw9P2pCxTn07sX4GIXt4ELsvDcSBpy+wQHs789/swaFhKkXRVt2rN1SNdV/n5nbLNoqdFoA==}
     engines: {node: ^22.22.3 || >=24.8.0}
     hasBin: true
     peerDependencies:
-      '@e2e-dev/core': 0.27.0-beta.2
-      e2e: 0.27.0-beta.2
+      '@e2e-dev/core': 0.27.0-nightly-20270102031210
+      e2e: 0.27.0-nightly-20270102031210
     peerDependenciesMeta:
       e2e:
         optional: true
@@ -2511,14 +2517,18 @@ snapshots:
     dependencies:
       '@e2e-dev/core': 0.27.0-beta.2(ai@7.1.23(zod@4.6.7))
 
+  '@e2e-dev/dom@0.0.1-nightly-20270102031210(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))':
+    dependencies:
+      '@e2e-dev/core': 0.27.0-beta.2(ai@7.1.23(zod@4.6.7))
+
   '@e2e-dev/html-reporter@0.0.5-beta.2(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))':
     dependencies:
       e2e: 0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7))
 
-  '@e2e-dev/web@0.18.0-beta.2(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))':
+  '@e2e-dev/web@0.18.0-nightly-20270102031210(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))(e2e@0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7)))':
     dependencies:
       '@e2e-dev/core': 0.27.0-beta.2(ai@7.1.23(zod@4.6.7))
-      '@e2e-dev/dom': 0.0.1-beta.2(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))
+      '@e2e-dev/dom': 0.0.1-nightly-20270102031210(@e2e-dev/core@0.27.0-beta.2(ai@7.1.23(zod@4.6.7)))
       ws: 8.23.4
     optionalDependencies:
       e2e: 0.27.0-beta.2(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(ai@7.1.23(zod@4.6.7))
