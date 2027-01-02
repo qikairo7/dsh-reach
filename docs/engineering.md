@@ -4,8 +4,8 @@
 
 ## 合并工作流
 
-- `.github/workflows/auto-merge.yml` 同时监听 `pull_request` 与受监视工作流完成（`workflow_run`）。`pull_request` 只运行 `pr-feedback`，固定检出 PR base SHA，只读运行 `scripts/pr-review/pr-body.ts`，明确输出仅供反馈且不授予合并资格，不写 `GITHUB_OUTPUT`、不运行 `merge-gate.ts`。`workflow_run` 才运行 `merge-readiness`，只有在可信 `main` 上才进行计算，不启用自动合并、不执行合并、不修改 PR 状态；仓库不启用原生自动合并，存量 pending 请求由维护者清理，评估遇到 pending 请求时保持阻断。
-- `merge-readiness` 固定检出可信 `main`，从该检出运行 `scripts/pr-review/pr-body.ts` 与 `scripts/pr-review/merge-gate.ts`；它通过实时 PR API 查询触发 SHA 对应的开放 PR，核对当前 HEAD 与检出基准仍一致，再读取精确 HEAD 的检查记录，输出是否具备人工确认资格。路径风险分级只用于只读分类提示和人工确认资格，不构成授权或自动合并依据；该结果不等于批准，也不会执行合并；分支保护要求与真实远端状态仍须另行核对。PR 事件上的定义可由 PR 编辑，其反馈不能充当授权或触发写入，不能替代可信 `workflow_run` 的独立复算。
+- 仓库采用分级可信准入门槛。R0 仅限可从可信基准与差异证明为确定性生成且无害、通过确定性检查并未命中 R1/R2/R3 的变更，不能证明时不得按 R0 放行。R1 只评估独立有效真人审批资格及确定性证据，资格要求未参与实现、具有仓库写权限的真实人员对当前精确 SHA 独立批准；由于 GitHub 未服务端强制审批存在撤回竞态，当前无论有无审批，`--apply` 都阻断。独立审批身份尚未配置，不能将资格评估表述为已配置独立身份或已完成服务端审批。没有自动独立审查。R2/R3 阻断自动合并并走人工流程，不自动执行，R3 保留独立复核与主人在实施或合并前对当前范围的明确人工授权。PR 正文、模型自报、作者或提交签名无权批准，原生自动合并保持关闭。
+- 分级合并写入仅由本机可信 `main` 上的 `scripts/pr-review/auto-merge.ts` 显式执行，默认只读。当前仅 R0 可信生成物在证明确定性生成且实时核验精确提交、确定性准入及必需检查全部通过后，才允许显式 `--apply` 以 squash 和精确 head 匹配执行受控写入；R1 当前无论有无审批，`--apply` 都阻断。默认只读运行不写入，也不是云端无人值守流程。GitHub Actions 的旧 `merge-gate.ts` 继续在可信 `workflow_run` 中核对实时 PR 元数据、精确 SHA、可信基准、风险分级、适用证据与必需检查，仅产出只读资格评估，不具有任何写权限或执行合并的能力。`pull_request` 事件上的 PR 正文校验、只读反馈和审查卡片可由 PR 编辑，不能授予合并资格或触发写入。主人已确认主干 strict 分支保护生效。本地评估使用 `pnpm pr:auto-merge --repo <可信 main 检出> --pr <编号> [--output <报告>]`。入口要求干净的本机 `main` 检出、GitHub `origin` 与已登录且获授权的 `gh`，Actions 环境始终拒绝 `--apply`。本决策仍不代表云端自动合并已启用。
 - 仓库治理要求使用短生命周期分支与小批量变更，每个独立改动意图在分支内保留为单独、可审查的提交，主干只使用 squash 合并。
 - 分支保持与目标分支兼容，合并前复核目标基线；仅在存在冲突或实质偏离时同步目标分支，已推送的共享历史不得强制改写。
 - 提交发生实质变化后须重新运行受影响验证，合并以当前提交的验证结果为准。
@@ -32,8 +32,8 @@
 - `.githooks/pre-commit` 仅在本地安装 `core.hooksPath=.githooks` 后运行，检查暂存快照的合并完整性、敏感文件与密钥、生成物与格式、Oxlint 原生规则及变更行预算；它不替代 `pnpm quick`、完整 `pnpm lint` 或 CI。
 - `.githooks/pre-push` 仅对指向当前 clean HEAD 的分支更新执行真实提交范围的敏感路径与密钥特征检查，并直接运行 `pnpm quick` 核对执行前后 HEAD 与工作树状态；不一致或脏树拒绝，不执行未检出分支脚本，不验证远端分支保护或合并状态。
 - 空输入、删除分支与 tag 更新不进入分支校验；首次推送在安全远端名且存在本地跟踪引用时，先核对 fetch 与 push 目标一致，再通过只读 `git ls-remote --heads -- <remote>` 确认真实远端引用，仅排除真实目标确认且本地存在的提交。未配置远端、目标不一致、协议未审查或查询失败时回退完整历史，不依赖本地 upstream 或可能过期的跟踪引用推断远端分支。敏感路径排除 `.env.example` 等模板与 `src/credentials.ts` 等源码文件，实际密钥值仍由内容扫描识别。
-- 人工与独立审查按 [审查边界](../REVIEW.md) 执行。`pr-review.yml` 在 `pull_request` 事件上由 `validate-pr-body` 只读核对 PR 正文、可信基准、真实变更路径、风险声明与审查头；该事件的工作流定义可由 PR 编辑，产物仅供反馈，不能作为授权、独立审查通过或合并资格。其 `cards` 作业只在可信 `workflow_run` 或手动触发时固定检出 `main` 并汇总检查卡。`auto-merge.yml` 的 `pr-feedback` 同样由 `pull_request` 触发，同样只提供只读反馈；只有可信 `workflow_run` 才运行 `merge-readiness` 独立复算人工确认资格。路径风险分级仅用于只读提示和人工确认资格，不能自动授权；禁止审批回执、旧自动绿区合并器与覆盖率门禁回流。两者均无写权限、不调用 OCR 审查服务，也不构成独立审查通过、人工授权或自动合并许可。
-- `scripts/pr-review/ocr-manifest.ts` 是按需手动调用的官方 OCR 产物核验与触发入口。核验会核对基线、头提交、路径覆盖、失败与重试记录及告警；`.k` 与 `.pins` 文件不在 OCR 支持范围，`partial`、HTTP 429、失败请求或告警即使汇总状态为 `complete` 也只能保留 INCOMPLETE，不得给出 PASS。仓库工作流未自动运行该入口，不得将本地核验表述为完整 OCR 审查或合并授权。
+- 人工与独立审查按 [审查边界](../REVIEW.md) 执行。`pr-review.yml` 在 `pull_request` 事件上由 `validate-pr-body` 只读核对 PR 正文、可信基准、真实变更路径、风险声明与审查头；该事件的工作流定义可由 PR 编辑，产物仅供反馈，不能作为授权、独立审批通过或合并资格。其 `cards` 作业只在可信 `workflow_run` 或手动触发时固定检出 `main` 并汇总检查卡。`auto-merge.yml` 的 `pr-feedback` 同样由 `pull_request` 触发，只提供只读反馈；可信 `workflow_run` 只运行 `merge-gate.ts` 复算并输出只读资格评估，不授予写权限，不执行自动合并。分级合并仅由本机可信 `main` 显式运行 `scripts/pr-review/auto-merge.ts`，默认只读，当前仅 R0 可信生成物可显式 `--apply` 受控写入，R1 只评估独立有效真人审批资格且当前 `--apply` 始终阻断，R2/R3 阻断且不自动执行。PR 正文、模型自报、作者或提交签名不能替代真人独立审批或主人人工授权，OCR 产物仍不能替代独立审查或人工授权。
+- `scripts/pr-review/ocr-manifest.ts` 是按需手动调用的官方 OCR 产物核验与触发入口。核验会核对基线、头提交、路径覆盖、失败与重试记录及告警；`.k` 与 `.pins` 文件不在 OCR 支持范围，`partial`、HTTP 429、失败请求或告警即使汇总状态为 `complete` 也只能保留 INCOMPLETE，不得给出 PASS。仓库工作流未自动运行该入口，不得将本地核验表述为完整 OCR 审查、可信独立复核通过、人工授权或合并准入。
 
 ## 规则清单与检查
 
@@ -53,7 +53,7 @@
 - 发布由 `publish.yml` 在 GitHub Actions 手动触发，要求从 `main` 发起。`scripts/release/prerequisites.ts` 核对目标提交与 `main` 的全量 `e2e-agent` 成功记录及 `Full E2E verified` 步骤，并按需触发 `full=true` 后等待结果。所需成功记录缺失或全量失败时中止发布。
 - 已存在的全量记录须对应目标完整 SHA，`check.yml` 的成功记录须来自 `main` 的推送或手动运行。非 `main` 当前提交缺少已有成功记录时，发布前置检查会拒绝继续。
 - `publish.yml` 在发布时尝试触发 `release-explore.yml`，派发失败不阻断发布。该工作流也可手动或按周定时触发，由模型在隔离宿主和网络 fixture 中探索设置页与工具调用，输出 `REPORT.md`、trace、artifact 与 Step Summary。探索步骤允许失败，报告供发版前修复参考，不作为发布必过门槛。
-- 下列自动化产物独立产出审查参考，`auto-merge.yml` 只读产出反馈或评估合并条件，不修改 PR 或远端状态。远端是否将任一作业列为必过检查仍以 GitHub 实际配置为准。
+- 下列自动化产物独立产出审查参考；`auto-merge.yml` 中的 `merge-gate.ts` 仅提供只读资格评估，没有写权限。实际分级合并由本机可信 `main` 上的 `scripts/pr-review/auto-merge.ts` 显式执行，默认只读，当前仅 R0 可信生成物在实时核验全部通过后可显式 `--apply` 受控写入，R1 当前 `--apply` 始终阻断，R2/R3 不自动执行。远端是否将任一作业列为必过检查仍以 GitHub 实际配置为准。
 - `pr-review.yml`（`pr-review-cards`）在 `check` 完成后或手动触发时汇总检查状态，并上传 HTML 审查卡片 artifact。
 - `eval-llm.yml` 在主干工具定义或评测配置变更、每日定时或手动触发时，以 `EVAL_LLM_API_KEY`、`EVAL_LLM_BASE_URL`、`EVAL_LLM_MODEL` 配置的模型执行真实联网工具调用评测并上传报告。
 
