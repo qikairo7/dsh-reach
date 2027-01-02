@@ -355,7 +355,7 @@ function checkGeneratedAndFormat(
     if (prettierFiles.length) {
       const prettierBin = require.resolve('prettier/bin/prettier.cjs');
       const prettierArgs = [prettierBin, '--check'];
-      if (existsSync(join(root, '.prettierignore'))) prettierArgs.push('--ignore-path', join(root, '.prettierignore'));
+      if (existsSync(join(snapshot, '.prettierignore'))) prettierArgs.push('--ignore-path', join(snapshot, '.prettierignore'));
       const result = spawn(process.execPath, [...prettierArgs, ...prettierFiles], {
         cwd: snapshot,
       });
