@@ -3,7 +3,14 @@ import { createHash } from 'node:crypto';
 import type { Clock } from './deadline.ts';
 import { classifyFailure, failureStatus, retryAfterMilliseconds, webError } from './errors.ts';
 import { ProviderSkipError } from './providerRunner.ts';
-import { canClearRestOnSuccess, isKeyAvailable, restDurationMs, shouldRotateFailure } from './keyRotation.ts';
+import {
+  canClearRestOnSuccess,
+  failureRestMs,
+  isKeyAvailable,
+  shouldRotateFailure,
+  settleRestFailure,
+  type KeyRestState,
+} from './keyRotation.ts';
 import { createSharedCooldownStore } from './sharedCooldown.ts';
 import { PREFLIGHT_COOLDOWN_PEEK } from './freeBudget.ts';
 
@@ -82,20 +89,6 @@ function callProvider(provider: KeyedProvider, method: KeyedMethod, args: unknow
 export function shouldRotateKey(error: unknown): boolean {
   return shouldRotateFailure(classifyFailure(error));
 }
-function restMilliseconds(error: unknown): number {
-  const failure = error !== null && typeof error === 'object' ? error : {};
-  const cause = 'cause' in failure && failure.cause !== null && typeof failure.cause === 'object' ? failure.cause : {};
-  const retryAfterMs =
-    ('retryAfterMs' in failure ? failure.retryAfterMs : undefined) ?? ('retryAfterMs' in cause ? cause.retryAfterMs : undefined);
-  const status = ('status' in failure ? failure.status : undefined) ?? ('status' in cause ? cause.status : undefined);
-  const code =
-    status === undefined ? (('code' in failure ? failure.code : undefined) ?? ('code' in cause ? cause.code : undefined)) : undefined;
-  return restDurationMs(
-    typeof retryAfterMs === 'number' ? retryAfterMs : 0,
-    typeof status === 'number' ? status : 0,
-    typeof code === 'string' ? code : '',
-  );
-}
 
 function keyCandidates(values: readonly (string | ResolvedKey)[]): ResolvedKey[] {
   const seen = new Set<string>();
@@ -123,7 +116,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
   if (typeof providerId !== 'string' || providerId.trim().length === 0) throw new TypeError('providerId is required');
   const sharedCooldowns = createSharedCooldownStore(process.env.DSH_REACH_STATE_DIR?.trim() || undefined);
   const instances = new Map<string, Provider>();
-  const restingUntil = new Map<string, { until: number; stamp: number; error: unknown }>();
+  const restingUntil = new Map<string, KeyRestState>();
   const preparedSlots = new WeakSet<{ slot: number | undefined }>();
   let restStamp = 0;
   const instanceFor = (key: string): Provider => {
@@ -183,7 +176,7 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
         const resting = restingUntil.get(key);
         if (resting !== undefined && canClearRestOnSuccess(resting.stamp, startedStamp)) {
           restStamp += 1;
-          restingUntil.set(key, { until: 0, stamp: restStamp, error: undefined });
+          restingUntil.set(key, { until: 0, stamp: restStamp, recovered: true });
         }
         answer.slot = slot;
         const tracker = credentialAnswerTrackers.getStore();
@@ -197,19 +190,15 @@ export function createMultiKeyProvider<Provider extends KeyedProvider>({
       } catch (error) {
         preflight?.release(preflight.token, error);
         if (!shouldRotateKey(error)) throw error;
-        const retryAfterMs = restMilliseconds(error);
-        const until = clock() + retryAfterMs;
-        const prior = restingUntil.get(key);
-        const supersededByNewerState = prior !== undefined && prior.stamp > startedStamp;
-        const shortensActiveRest = supersededByNewerState && prior.until > clock() && until < prior.until;
-        const followsNewerRecovery = supersededByNewerState && prior.until <= clock() && prior.error === undefined;
-        if (!shortensActiveRest && !followsNewerRecovery) {
-          const effectiveUntil = supersededByNewerState && until < prior.until ? prior.until : until;
-          restStamp += 1;
-          restingUntil.set(key, { until: effectiveUntil, stamp: restStamp, error });
+        const durationMs = failureRestMs(error);
+        const prior = restingUntil.get(key) ?? { until: 0, stamp: 0, recovered: false };
+        const settled = settleRestFailure(prior.until, prior.stamp, prior.recovered, startedStamp, clock(), restStamp + 1, durationMs);
+        if (settled.changed) {
+          restStamp = settled.state.stamp;
+          restingUntil.set(key, settled.state);
           const retryAfter = retryAfterMilliseconds(error);
           if (failureStatus(error) === 429 && retryAfter !== undefined) {
-            sharedCooldowns.rest(providerId, method, key, clock(), effectiveUntil);
+            sharedCooldowns.rest(providerId, method, key, clock(), settled.state.until);
           }
         }
         lastError = error;

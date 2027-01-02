@@ -1,6 +1,6 @@
-import { policyModel, runStandalone } from './tla-runner.ts';
+import { policyModel, runStandalone, type Model } from './tla-runner.ts';
 
-export const policyModels = [
+export const policyModels: readonly Model[] = [
   policyModel<typeof import('../src/attemptPolicy.ts')>({
     fileName: 'scripts/tla/attempts.tla.ts',
     policy: 'src/attemptPolicy.ts',
@@ -38,6 +38,17 @@ export const policyModels = [
       ['freshSuccessClearsRest', 'canClearRestOnSuccess', '() => false'],
     ],
   }),
+
+  {
+    fileName: 'scripts/tla/rotation-state.tla.ts',
+    policy: 'src/keyRotation.ts',
+    functions: 2,
+    states: { moreThan: 10 },
+    faults: [
+      ['settledTransitionIsSafe', 'if (priorStamp <= startedStamp)', 'if (priorStamp < startedStamp)', 'boundary'],
+      ['settledTransitionIsSafe', 'if (priorUntil <= now && priorRecovered)', 'if (false)', 'recovery'],
+    ],
+  },
 
   policyModel<typeof import('../src/quotaPolicy.ts')>({
     fileName: 'scripts/tla/quota.tla.ts',

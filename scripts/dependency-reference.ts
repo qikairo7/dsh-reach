@@ -25,7 +25,7 @@ const uses: Record<string, string> = {
   ai: '在模型评测脚本和智能体测试运行时中调用模型；插件运行时不依赖它选源。',
   'conventional-commits-parser': '解析提交记录，为发布计划提取变更类型。',
   e2e: '运行行为测试并汇总结果。',
-  'fast-check': '当前仓库没有直接消费者，保留为开发依赖。',
+  'fast-check': '生成并收缩 Key 冷却边界的公开接口随机属性测试。',
   marked: '解析 Markdown，供文档预览、链接检查和发布计划核对 CHANGELOG 标题。',
   'marked-gfm-heading-id': '生成与 GitHub 风格一致的标题锚点，供文档预览和页内链接检查使用。',
   knip: '检查运行入口未引用的文件、导出与依赖。',

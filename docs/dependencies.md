@@ -42,7 +42,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`ai`](https://www.npmjs.com/package/ai) `7.1.23`（Apache-2.0）。在模型评测脚本和智能体测试运行时中调用模型；插件运行时不依赖它选源。
 - [`conventional-commits-parser`](https://www.npmjs.com/package/conventional-commits-parser) `7.1.6`（MIT）。解析提交记录，为发布计划提取变更类型。
 - [`e2e`](https://www.npmjs.com/package/e2e) `0.27.0-beta.2`（Apache-2.0）。运行行为测试并汇总结果。
-- [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。当前仓库没有直接消费者，保留为开发依赖。
+- [`fast-check`](https://www.npmjs.com/package/fast-check) `5.0.1`（MIT）。生成并收缩 Key 冷却边界的公开接口随机属性测试。
 - [`knip`](https://www.npmjs.com/package/knip) `6.59.0`（ISC）。检查运行入口未引用的文件、导出与依赖。
 - [`marked`](https://www.npmjs.com/package/marked) `18.4.5`（MIT）。解析 Markdown，供文档预览、链接检查和发布计划核对 CHANGELOG 标题。
 - [`marked-gfm-heading-id`](https://www.npmjs.com/package/marked-gfm-heading-id) `4.1.5`（MIT）。生成与 GitHub 风格一致的标题锚点，供文档预览和页内链接检查使用。

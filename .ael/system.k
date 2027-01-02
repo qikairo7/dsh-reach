@@ -49,6 +49,8 @@ impl.Bind(ref.component("core_runtime")) {
         impl.symbol("preferFastSource", file = "src/attemptPolicy.ts", purpose = "Restricts fast preference to eligible sources.")
         impl.symbol("shouldRotateFailure", file = "src/keyRotation.ts", purpose = "Selects credential failures that trigger rotation.")
         impl.symbol("restDurationMs", file = "src/keyRotation.ts", purpose = "Caps the retry delay for a resting key.")
+        impl.symbol("failureRestMs", file = "src/keyRotation.ts", purpose = "Extracts and bounds the cooldown from a classified provider error.")
+        impl.symbol("settleRestFailure", file = "src/keyRotation.ts", purpose = "Applies a failure without shortening a newer rest or replacing a newer recovery.")
         impl.symbol("isKeyAvailable", file = "src/keyRotation.ts", purpose = "Reopens the key at its expiry time.")
         impl.symbol("canClearRestOnSuccess", file = "src/keyRotation.ts", purpose = "Preserves a newer cooldown when an older request succeeds.")
         impl.symbol("acceptQuotaObservation", file = "src/quotaPolicy.ts", purpose = "Rejects stale readings for each credential.")
