@@ -64,7 +64,7 @@ const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_FILES = 3000;
 const MAX_KEY_DECISIONS = 5;
-const DECISION_HEADING = /^\s*(?:#{1,6}\s+)?关键决策(?:\s*[：:]|\s*最多)/u;
+const DECISION_HEADING = /^\s*(?:#{1,6}\s+)?关键决策\s*(?:[：:]|最多|$)/u;
 const DECISION_GATE = /^(?:单向门|双向门)(?:[：:]\s*\S.*)?$/u;
 const RISK_RANK: Record<RiskLevel, number> = { green: 0, unknown: 1, high: 2 };
 

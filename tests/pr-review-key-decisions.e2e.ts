@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'e2e';
-import { PR_BODY_SCRIPT, makeRepo, runNode, writeJson, type RepoFixture } from './support/pr-review-fixtures.ts';
+import { PR_BODY_SCRIPT, ROOT, makeRepo, runNode, writeJson, type RepoFixture } from './support/pr-review-fixtures.ts';
 
 interface BodyReport {
   decision: string;
@@ -97,6 +97,46 @@ test.describe('真实 PR 正文关键决策校验', { platforms: ['node'], tags:
       expect(report.merge_authorized, problem).toBe(false);
       expect(report.problems, problem).not.toContain('declared_risk_below_trusted');
     }
+  });
+
+  test('裸标题章节中的非法项和超限项不得被合法行遮蔽', () => {
+    const valid = '- 决策甲｜备选乙｜双向门：可回退，存在迁移代价。';
+    const malformed = ['- 残缺决策｜只有两字段', '- 决策甲｜备选乙｜前向门：理由', '- 决策甲｜备选乙｜双向门：理由｜附加字段'];
+    for (const row of malformed) {
+      const mixed = inspect(fixture, `${declarations(fixture)}\n### 关键决策\n${valid}\n${row}`);
+      expect(mixed.result.status, row).toBe(1);
+      expect(mixed.report.problems, row).toEqual(['key-decision-malformed']);
+      expect(mixed.report.body_requires_manual_review, row).toBe(true);
+      expect(mixed.report.merge_authorized, row).toBe(false);
+    }
+    const five = Array.from({ length: 5 }, (_, index) => `- 决策${index + 1}｜备选乙｜双向门：可回退，存在迁移代价。`).join('\n');
+    const over = inspect(fixture, `${declarations(fixture)}\n### 关键决策\n${five}\n${malformed[0]}`);
+    expect(over.result.status).toBe(1);
+    expect(over.report.problems).toEqual(['key-decision-malformed', 'key-decisions-exceed-five']);
+    expect(over.report.body_requires_manual_review).toBe(true);
+    expect(over.report.merge_authorized).toBe(false);
+    const sixth = inspect(fixture, `${declarations(fixture)}\n### 关键决策\n${five}\n${valid}`);
+    expect(sixth.result.status).toBe(1);
+    expect(sixth.report.problems).toEqual(['key-decisions-exceed-five']);
+    expect(sixth.report.body_requires_manual_review).toBe(true);
+  });
+
+  test('真实 PR 模板的说明和后续章节不误伤，占位行仍被拒绝', () => {
+    const template = readFileSync(join(ROOT, '.github/PULL_REQUEST_TEMPLATE.md'), 'utf8');
+    const raw = inspect(fixture, template);
+    expect(raw.result.status).toBe(1);
+    expect(raw.report.problems).toContain('key-decision-malformed');
+    expect(raw.report.problems).not.toContain('key-decisions-exceed-five');
+    const filled = template
+      .replace('- 填写决策｜填写备选｜双向门：填写依据、代价与影响', '- 保留现有政策｜改写全部合并规则｜双向门：迁移与回退已记录。')
+      .replace('风险分类：绿区 / 未知 / 高风险 / R3（按可信基准复算填写，PR 自述不构成授权）', '风险分类：未知')
+      .replace('审查头：填写当前 head 的完整 40 位提交 SHA', `审查头：${fixture.shas[0]!}`)
+      .replace('审查决策：PASS / FAIL / INCOMPLETE / STALE（仅记录独立审查结果）', '审查决策：INCOMPLETE');
+    const completed = inspect(fixture, filled);
+    expect(completed.result.status, completed.result.stderr).toBe(0);
+    expect(completed.report.problems).toEqual([]);
+    expect(completed.report.body_requires_manual_review).toBe(true);
+    expect(completed.report.merge_authorized).toBe(false);
   });
 
   test('普通绿区文档和围栏示例不被误伤，缺失或损坏的声明不清空既有问题', () => {
