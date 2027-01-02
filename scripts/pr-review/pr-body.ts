@@ -63,6 +63,9 @@ export interface PrBodyReport {
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_FILES = 3000;
+const MAX_KEY_DECISIONS = 5;
+const DECISION_HEADING = /^\s*(?:#{1,6}\s+)?关键决策(?:\s*[：:]|\s*最多)/u;
+const DECISION_GATE = /^(?:单向门|双向门)(?:[：:]\s*\S.*)?$/u;
 const RISK_RANK: Record<RiskLevel, number> = { green: 0, unknown: 1, high: 2 };
 
 function isObject(value: unknown): value is JsonObject {
@@ -80,6 +83,48 @@ function assertSha(value: string, label: string): string {
 
 function uniqueSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort();
+}
+
+function decisionProblems(body: string, required: boolean): string[] {
+  const rows: string[][] = [];
+  let inDecisions = false;
+  let hasSection = false;
+  let fence: { readonly char: string; readonly length: number } | undefined;
+  for (const line of body.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (fence !== undefined) {
+      if (marker?.[1]?.[0] === fence.char && marker[1].length >= fence.length && marker[2]?.trim() === '') fence = undefined;
+      continue;
+    }
+    if (marker?.[1] !== undefined && !(marker[1][0] === '`' && marker[2]?.includes('`'))) {
+      fence = { char: marker[1][0] ?? '', length: marker[1].length };
+      continue;
+    }
+    if (/^#{1,6}\s/u.test(trimmed)) inDecisions = DECISION_HEADING.test(line);
+    else if (DECISION_HEADING.test(line)) inDecisions = true;
+    else if (inDecisions && /^(?:问题与预期|方案与影响|风险与回退|审查要求|验证结果)[：:]?$/u.test(trimmed)) {
+      inDecisions = false;
+    }
+    hasSection ||= inDecisions;
+    const match = /^\s*[-*]\s+(.+)$/u.exec(line);
+    if (match === null) continue;
+    const fields = (match[1] ?? '').split('｜').map((field) => field.trim());
+    const explicit = fields.length === 3 && DECISION_GATE.test(fields[2] ?? '');
+    if (inDecisions || explicit) rows.push(fields);
+  }
+  const problems: string[] = [];
+  if (rows.length === 0 && (required || hasSection)) problems.push('key-decisions-missing');
+  if (rows.length > MAX_KEY_DECISIONS) problems.push('key-decisions-exceed-five');
+  const malformed = rows.some((fields) => {
+    if (fields.length !== 3 || fields.some((field) => field === '')) return true;
+    const [decision, alternative, reversal] = fields as [string, string, string];
+    if (decision === '填写决策' || alternative === '填写备选') return true;
+    if (/^双向门[：:]\s*填写依据、代价与影响$/u.test(reversal)) return true;
+    return !DECISION_GATE.test(reversal);
+  });
+  if (malformed) problems.push('key-decision-malformed');
+  return problems;
 }
 
 function readJsonFile(path: string): unknown {
@@ -196,6 +241,7 @@ async function main(): Promise<void> {
   const baseVerified = head === trustedBase;
   const risk = classifyRisk(changed);
   const declarations = parseReviewDeclarations(pullRequest.body);
+  const decisionFormatProblems = decisionProblems(pullRequest.body, changed.length > 0 && risk.level !== 'green');
   const problems: string[] = [];
   const staleProblems: string[] = [];
   if (!baseVerified) problems.push('trusted_base_head_mismatch');
@@ -205,6 +251,7 @@ async function main(): Promise<void> {
     staleProblems.push('reviewed_head_mismatch');
   }
   problems.push(...declarations.problems, ...staleProblems);
+  problems.push(...decisionFormatProblems);
   if (
     declarations.risk.state === 'ok' &&
     declarations.risk.level !== undefined &&
@@ -233,6 +280,7 @@ async function main(): Promise<void> {
   if (declarations.decisionState === 'ok' && declarations.decision !== 'PASS')
     bodyProblems.push(`review-declaration-${declarations.decision ?? 'unknown'}`);
   bodyProblems.push(...declarations.problems);
+  bodyProblems.push(...decisionFormatProblems);
   if (declarations.headState === 'ok' && declarations.reviewedHead !== pullRequest.head) bodyProblems.push('reviewed-head-stale');
   const trustedBlockers: string[] = [];
   if (!baseVerified) trustedBlockers.push('trusted-base-not-verified');
