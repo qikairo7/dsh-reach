@@ -8,6 +8,7 @@ const ROOT = resolve(import.meta.dirname, '..');
 const VERIFY_TARBALL = join(ROOT, 'scripts/verify-tarball.ts');
 const OXLINT_BIN = join(ROOT, 'node_modules/oxlint/bin/oxlint');
 const OXLINT_CONFIG = join(ROOT, '.oxlintrc.json');
+const TYPE_AWARE_OXLINT_CONFIG = join(ROOT, 'config/oxlint-type-aware.json');
 const RULE_FIXTURE_FILES = [
   'scripts/check-rules.ts',
   'config/rule-manifest.ts',
@@ -19,8 +20,8 @@ const RULE_FIXTURE_FILES = [
 ] as const;
 const REVIEW_FIXTURE_FILES = ['scripts/check-standards.ts', 'scripts/rule-docs.ts', 'scripts/source-boundary.ts'] as const;
 
-function runOxlint(file: string) {
-  return spawnSync(process.execPath, [OXLINT_BIN, '--config', OXLINT_CONFIG, '--no-ignore', '--format', 'json', file], {
+function runOxlint(file: string, config = OXLINT_CONFIG) {
+  return spawnSync(process.execPath, [OXLINT_BIN, '--config', config, '--no-ignore', '--format', 'json', file], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 20_000,
@@ -258,6 +259,95 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
         "export const label = 'ab';\nexport const normalize = (flag: boolean): boolean => Boolean(flag);\nexport function choose(first: boolean, second: boolean): number {\n  if (first) return 1;\n  if (second) return 2;\n  return 0;\n}\nexport function identity<T>(value: T): T { return value; }\n",
       );
       const r = runOxlint(control);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect((JSON.parse(r.stdout) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  test('oxlint 类型感知规则精确拦截非穷尽联合与四类冗余写法', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ai-redundancy-type-aware-'));
+    try {
+      const bad = join(dir, 'bad.ts');
+      writeFileSync(
+        bad,
+        [
+          "type Mode = 'read' | 'write';",
+          'export function choose(mode: Mode): string {',
+          '  switch (mode) {',
+          "    case 'read':",
+          "      return 'read';",
+          '  }',
+          "  return 'other';",
+          '}',
+          'interface Box<T = string> { value: T }',
+          "export const boxed: Box<string> = { value: 'x' };",
+          'namespace Labels {',
+          '  export type Label = string;',
+          "  export const qualified: Labels.Label = 'x';",
+          '}',
+          "export const wrapped = `${'literal'}`;",
+          "export const prefixed = `prefix-${'literal'}`;",
+          'function notify(): void {}',
+          'export function ignoreVoid(): void {',
+          '  void notify();',
+          '}',
+        ].join('\n'),
+      );
+      const r = runOxlint(bad, TYPE_AWARE_OXLINT_CONFIG);
+      expect(r.status, r.stdout + r.stderr).toBe(1);
+      const diagnostics = (JSON.parse(r.stdout) as { diagnostics: Array<{ code: string }> }).diagnostics.map((item) => item.code);
+      expect(diagnostics.sort()).toEqual([
+        'typescript(no-meaningless-void-operator)',
+        'typescript(no-unnecessary-qualifier)',
+        'typescript(no-unnecessary-template-expression)',
+        'typescript(no-unnecessary-template-expression)',
+        'typescript(no-unnecessary-type-arguments)',
+        'typescript(switch-exhaustiveness-check)',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('oxlint 类型感知规则放行穷尽分支、默认分支与正常写法', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ai-redundancy-type-aware-control-'));
+    try {
+      const control = join(dir, 'normal-control.ts');
+      writeFileSync(
+        control,
+        [
+          "type Mode = 'read' | 'write';",
+          'export function exhaustive(mode: Mode): string {',
+          '  switch (mode) {',
+          "    case 'read':",
+          "      return 'read';",
+          "    case 'write':",
+          "      return 'write';",
+          '  }',
+          '}',
+          'export function withDefault(mode: Mode): string {',
+          '  switch (mode) {',
+          "    case 'read':",
+          "      return 'read';",
+          '    default:',
+          "      return 'other';",
+          '  }',
+          '}',
+          'interface Box<T = string> { value: T }',
+          "export const boxed: Box = { value: 'x' };",
+          'namespace Labels {',
+          '  export type Label = string;',
+          "  export const plain: Label = 'x';",
+          '}',
+          "export const literal = 'value';",
+          'export const formatted = `prefix-${literal}`;',
+          'export function ignorePromise(): void {',
+          '  void Promise.resolve();',
+          '}',
+        ].join('\n'),
+      );
+      const r = runOxlint(control, TYPE_AWARE_OXLINT_CONFIG);
       expect(r.status, r.stdout + r.stderr).toBe(0);
       expect((JSON.parse(r.stdout) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
     } finally {

@@ -47,6 +47,7 @@ DSH 提供以下接口。版本号是开发环境锁定的版本，宿主范围�
 - [`marked`](https://www.npmjs.com/package/marked) `18.4.5`（MIT）。解析 Markdown，供文档预览、链接检查和发布计划核对 CHANGELOG 标题。
 - [`marked-gfm-heading-id`](https://www.npmjs.com/package/marked-gfm-heading-id) `4.1.5`（MIT）。生成与 GitHub 风格一致的标题锚点，供文档预览和页内链接检查使用。
 - [`oxlint`](https://www.npmjs.com/package/oxlint) `1.100.0`（MIT）。检查代码规范与潜在错误。
+- [`oxlint-tsgolint`](https://www.npmjs.com/package/oxlint-tsgolint) `7.1.2000`（MIT）。为 Oxlint 类型感知规则提供 TypeScript 类型检查后端。
 - [`prettier`](https://www.npmjs.com/package/prettier) `3.10.3`（MIT）。统一代码和文档格式，并格式化生成内容。
 - [`react`](https://www.npmjs.com/package/react) `19.3.1`（MIT）。开发时提供宿主 React 的类型与模块解析；发布包把 `react` 外部化，由宿主模块表提供。
 - [`rolldown`](https://www.npmjs.com/package/rolldown) `1.6.0`（MIT）。解析源码语法树，检查仓库工程约束。

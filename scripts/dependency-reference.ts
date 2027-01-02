@@ -30,6 +30,7 @@ const uses: Record<string, string> = {
   'marked-gfm-heading-id': '生成与 GitHub 风格一致的标题锚点，供文档预览和页内链接检查使用。',
   knip: '检查运行入口未引用的文件、导出与依赖。',
   oxlint: '检查代码规范与潜在错误。',
+  'oxlint-tsgolint': '为 Oxlint 类型感知规则提供 TypeScript 类型检查后端。',
   prettier: '统一代码和文档格式，并格式化生成内容。',
   react: '开发时提供宿主 React 的类型与模块解析；发布包把 `react` 外部化，由宿主模块表提供。',
   rolldown: '解析源码语法树，检查仓库工程约束。',
