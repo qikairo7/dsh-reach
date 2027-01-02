@@ -46,7 +46,11 @@ node scripts/check-dependency-channels.ts
 
 ## 在线标签查询与 nightly 验证
 
-工作流入口为 [`.github/workflows/dependency-channels.yml`](../.github/workflows/dependency-channels.yml)，由每日定时任务和手动 `workflow_dispatch` 触发。工作流只有 `contents: read` 权限，不引用仓库 secrets，`checkout` 使用 `persist-credentials: false`，`pnpm/setup` 关闭共享缓存且不向主线安装依赖。
+工作流入口为 [`.github/workflows/dependency-channels.yml`](../.github/workflows/dependency-channels.yml)，由每日定时任务和手动 `workflow_dispatch` 触发。工作流只有 `contents: read` 权限，不引用仓库 secrets，`checkout` 使用 `persist-credentials: false`，运行在 `windows-latest` 且不向主线安装依赖。
+
+工作流不使用 `pnpm/setup`、`actions/cache` 或会自动启用包缓存的 `actions/setup-node`。`actions/setup-node` 显式设置 `package-manager-cache: false`。单独的准备步骤执行 `node scripts/bootstrap-dependency-pnpm.ts --destination <runner 临时目录下的新目录>`，该脚本仅支持 Windows x64，先核对项目 `package.json` 的 `packageManager` 精确为 `pnpm@12.31.0`，再访问 npm 官方 registry，在给定 `RUNNER_TEMP` 目录下载 `@pnpm/exe.win32-x64@12.31.0` 的官方归档。归档必须匹配固定 SHA-512 `dist.integrity` 与 SHA-1 `dist.shasum`，只从中提取普通文件 `pnpm.exe` 并再次核对固定 SHA-512，写入后实际运行 `pnpm.exe --version` 核对 `12.31.0`；任一校验、下载、解包、写入或版本探测失败都会删除该临时目录并以非零退出。引导不通过 npm 安装包、不读取共享 npm/pnpm 缓存、不接收包管理器配置覆盖，也不复用已存在的目标目录。
+
+准备步骤只把校验后可执行文件的绝对路径写入步骤输出 `pnpm-bin`，审计步骤仅通过该输出设置 `PNPM_BIN`。审计脚本继承的隔离环境不会转发 runner 的环境变量、引导目录或 npm/pnpm 共享缓存给子进程。构建代理信息与下载依赖的公开归档在 runner 临时目录的权限边界内，引导不运行任何 npm 生命周期脚本。
 
 执行脚本：
 
@@ -82,6 +86,6 @@ nightly 组验证全部在系统临时目录下的独立副本中进行，主线
 
 - 在 `package.json` 的 `check:standards` 中追加 `node scripts/check-dependency-channels.ts`。
 - 在 `scripts/check-standards.ts` 的 `ALLOWED_WORKFLOWS` 中加入 `dependency-channels.yml`。
-- 在 Knip 入口配置中保留被工作流直接调用的 `scripts/dependency-channels.ts`，并确保 `scripts/dependency-channel-sandbox.ts` 与 `scripts/dependency-channel-policy.ts` 可达。
+- 在 Knip 入口配置中保留被工作流直接调用的 `scripts/bootstrap-dependency-pnpm.ts` 与 `scripts/dependency-channels.ts`，并确保 `scripts/dependency-channel-sandbox.ts` 与 `scripts/dependency-channel-policy.ts` 可达。
 
 该流程没有外部写入权限和持久状态；回滚时撤销工作流、通道脚本、测试及入口登记即可，不涉及数据迁移或远端资源清理。

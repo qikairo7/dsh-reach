@@ -26,7 +26,9 @@ const NIGHTLY = {
 const LATEST = { e2e: '0.26.1', '@e2e-dev/core': '0.26.1', '@e2e-dev/html-reporter': '0.0.4', '@e2e-dev/web': '0.17.2' };
 
 interface WorkflowStep {
+  id?: string;
   uses?: string;
+  env?: Record<string, unknown>;
   with?: Record<string, unknown>;
   run?: string;
 }
@@ -34,7 +36,7 @@ interface WorkflowStep {
 interface WorkflowView {
   on?: Record<string, unknown>;
   permissions?: Record<string, unknown>;
-  jobs?: Record<string, { steps?: WorkflowStep[] }>;
+  jobs?: Record<string, { 'runs-on'?: string; steps?: WorkflowStep[] }>;
 }
 
 interface CallRecord {
@@ -271,16 +273,31 @@ test.describe('依赖更新通道', { platforms: ['node'], tags: ['smoke', 'inte
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(raw).not.toMatch(/secrets\.|github\.token/iu);
     expect(raw).not.toContain('actions/cache');
-    const steps = Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
+    const jobs = Object.values(workflow.jobs ?? {});
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.['runs-on']).toBe('windows-latest');
+    const steps = jobs.flatMap((job) => job.steps ?? []);
     const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'));
     expect(checkout?.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/u);
     expect(checkout?.with).toMatchObject({ 'persist-credentials': false, 'fetch-depth': 1 });
-    const setup = steps.find((step) => step.uses?.startsWith('pnpm/setup@'));
-    expect(setup?.uses).toMatch(/^pnpm\/setup@[0-9a-f]{40}$/u);
-    expect(setup?.with).toMatchObject({ version: '12.31.0', 'node-version-file': '.node-version', install: false, cache: false });
+    const actionSteps = steps.filter((step) => step.uses !== undefined);
+    expect(actionSteps.length).toBeGreaterThanOrEqual(3);
+    for (const step of actionSteps) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/u);
+    expect(steps.some((step) => step.uses?.toLowerCase().startsWith('pnpm/setup'))).toBe(false);
+    expect(steps.some((step) => step.uses?.toLowerCase().startsWith('actions/cache'))).toBe(false);
+    const setupNode = steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
+    expect(setupNode?.uses).toBe('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
+    expect(setupNode?.with).toEqual({ 'node-version-file': '.node-version', 'package-manager-cache': false });
+    const bootstrap = steps.find((step) => step.run?.includes('node scripts/bootstrap-dependency-pnpm.ts'));
+    expect(bootstrap?.id).toBe('pnpm');
+    expect(bootstrap?.run).toContain('$pnpm = & node scripts/bootstrap-dependency-pnpm.ts --destination (Join-Path $env:RUNNER_TEMP ');
+    expect(bootstrap?.run).toContain('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }');
+    expect(bootstrap?.run).toContain('"pnpm-bin=$pnpm" | Out-File -FilePath $env:GITHUB_OUTPUT');
+    expect(bootstrap?.run).not.toContain('PNPM_BIN');
     const audit = steps.find((step) => step.run?.includes('node scripts/dependency-channels.ts'));
     expect(audit?.run).toContain('--report');
     expect(audit?.run).toContain('--summary');
+    expect(audit?.env?.PNPM_BIN).toBe('${{ steps.pnpm.outputs.pnpm-bin }}');
     const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     expect(upload?.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/u);
   });

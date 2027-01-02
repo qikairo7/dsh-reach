@@ -22,18 +22,24 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Setup Node.js and pnpm
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      - name: Setup Node.js without package cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          version: 12.31.0
           node-version-file: .node-version
-          install: false
-          cache: false
+          package-manager-cache: false
+      - name: Bootstrap verified pnpm in runner temp
+        id: pnpm
+        shell: pwsh
+        run: |
+          $pnpm = & node scripts/bootstrap-dependency-pnpm.ts --destination (Join-Path $env:RUNNER_TEMP 'dependency-channels-pnpm')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "pnpm-bin=$pnpm" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Audit npm dependency channels in isolation
         id: audit
         shell: pwsh
         env:
           CI: 'true'
+          PNPM_BIN: ${{ steps.pnpm.outputs.pnpm-bin }}
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'dependency-channels-report.json'
           $summary = Join-Path $env:RUNNER_TEMP 'dependency-channels-report.md'

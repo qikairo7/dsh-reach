@@ -54,6 +54,12 @@ export interface NpmExecutable {
   readonly prefix: string[];
 }
 
+export interface CommandOptions {
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -66,11 +72,7 @@ export function resultDetail(result: CommandResult): string {
   return clipped(result.err || result.out);
 }
 
-export function runProcess(
-  command: string,
-  args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number },
-): Promise<CommandResult> {
+export function runProcess(command: string, args: readonly string[], options: CommandOptions): Promise<CommandResult> {
   return new Promise((settle) => {
     let child: ChildProcess;
     try {
