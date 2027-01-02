@@ -49,7 +49,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           install: false
       - id: install
         run: pnpm install --frozen-lockfile
@@ -172,7 +172,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.31.0
-          runtime: node@24.24.0
+          node-version-file: .node-version
           install: false
       - name: Download results for this attempt
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
