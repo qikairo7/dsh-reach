@@ -7,7 +7,14 @@ import { CLOUD_FETCH_PROVIDERS } from '../src/cloudPolicy.ts';
 import { name, inject } from '../src/index.ts';
 import { KEENABLE_OFFICIAL_BASE_URL, TAVILY_OFFICIAL_BASE_URL, TINYFISH_OFFICIAL_SEARCH_BASE_URL } from '../src/quotaIdentity.ts';
 
-type Step = { uses?: string; if?: boolean | string; with?: { cache?: boolean | string } };
+type Step = {
+  id?: string;
+  uses?: string;
+  if?: boolean | string;
+  run?: string;
+  env?: Record<string, unknown>;
+  with?: { cache?: boolean | string; 'package-manager-cache'?: boolean | string; [key: string]: unknown };
+};
 type Job = {
   uses?: string;
   if?: boolean | string;
@@ -37,17 +44,18 @@ function staticallyDisabled(value: unknown) {
 }
 
 function cacheWriters(job: Job) {
-  if (
-    staticallyDisabled(job.if) ||
-    !job.steps?.some(
-      (step) =>
-        step.uses?.toLowerCase().startsWith('pnpm/setup@') &&
-        !staticallyDisabled(step.if) &&
-        step.with?.cache !== undefined &&
-        !staticallyDisabled(step.with.cache),
-    )
-  )
-    return;
+  const active = (job.steps ?? []).filter((step) => !staticallyDisabled(step.if));
+  const pnpmCache = active.some((step) => {
+    if (step.uses?.toLowerCase().startsWith('pnpm/setup@') !== true) return false;
+    return step.with?.cache !== undefined && !staticallyDisabled(step.with.cache);
+  });
+  const nodeCache = active.some((step) => {
+    if (step.uses?.toLowerCase().startsWith('actions/setup-node@') !== true) return false;
+    if (step.with?.cache !== undefined) return !staticallyDisabled(step.with.cache);
+    return step.with?.['package-manager-cache'] !== false && !staticallyDisabled(step.with?.['package-manager-cache']);
+  });
+  const caches = pnpmCache || nodeCache;
+  if (staticallyDisabled(job.if) || !caches) return;
   const matrix = job.strategy?.matrix;
   if (job.strategy !== undefined && (!matrix || typeof matrix !== 'object' || Array.isArray(matrix))) return 'matrix';
   let instances = 1;
@@ -92,6 +100,32 @@ function dependsOn(jobs: Map<string, Job>, job: Job, target: string, seen = new 
   return false;
 }
 
+function dependencyWorkflowProblems(path: string, jobId: string, job: Job, violations: string[]): void {
+  const runners = Array.isArray(job['runs-on']) ? job['runs-on'] : [job['runs-on']];
+  if (!runners.length || runners.some((runner) => runner !== 'windows-latest'))
+    violations.push(`dependency-runner-invalid ${path} ${jobId}`);
+  for (const step of job.steps ?? []) {
+    const uses = step.uses?.toLowerCase() ?? '';
+    if (uses.startsWith('pnpm/setup')) violations.push(`dependency-pnpm-setup ${path} ${jobId}`);
+    if (uses.startsWith('actions/cache')) violations.push(`dependency-cache-action ${path} ${jobId}`);
+    if (
+      uses.startsWith('actions/setup-node@') &&
+      (step.with?.cache !== undefined || !staticallyDisabled(step.with?.['package-manager-cache']))
+    )
+      violations.push(`dependency-node-cache ${path} ${jobId}`);
+  }
+  const bootstrap = (job.steps ?? []).find((step) => step.run?.includes('node scripts/bootstrap-dependency-pnpm.ts'));
+  const audit = (job.steps ?? []).find((step) => step.run?.includes('node scripts/dependency-channels.ts'));
+  const run = bootstrap?.run ?? '';
+  const bound =
+    /\$pnpm\s*=\s*&\s*node scripts\/bootstrap-dependency-pnpm\.ts[^\r\n]*--destination/u.test(run) &&
+    /if\s*\(\s*\$LASTEXITCODE\s+-ne\s+0\s*\)\s*\{\s*exit\s+\$LASTEXITCODE\s*\}/u.test(run) &&
+    /"pnpm-bin=\$pnpm"\s*\|\s*Out-File\b[^\r\n]*\$env:GITHUB_OUTPUT/u.test(run);
+  if (!bootstrap || !/^[A-Za-z_][\w-]*$/u.test(bootstrap.id ?? '')) violations.push(`dependency-bootstrap-missing ${path} ${jobId}`);
+  if (!audit || !bound || audit.env?.PNPM_BIN !== `\${{ steps.${bootstrap?.id}.outputs.pnpm-bin }}`)
+    violations.push(`dependency-pnpm-binding ${path} ${jobId}`);
+}
+
 function workflows(violations: string[]) {
   const pnpmWriters: { path: string; id: string; job: Job; jobs: Map<string, Job>; platforms: Map<string, number> }[] = [];
   const result = readdirSync(new URL('../.github/workflows/', import.meta.url))
@@ -113,6 +147,7 @@ function workflows(violations: string[]) {
       const jobsById = new Map(Object.entries(workflow.jobs));
       const jobs = Object.entries(workflow.jobs).map(([id, job]) => {
         const platforms = cacheWriters(job);
+        if (file === 'dependency-channels.yml') dependencyWorkflowProblems(path, id, job, violations);
         if (typeof platforms === 'string') violations.push('pnpm-cache-unknown-' + platforms + ' ' + path + ' ' + id);
         else if (platforms) {
           for (const [platform, count] of platforms) {

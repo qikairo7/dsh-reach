@@ -32,11 +32,9 @@ interface QuotaObservation {
   readonly freeEligible?: boolean;
   readonly reason?: string;
 }
-interface CachedQuotaReading {
-  readonly value: unknown;
-  readonly at: number;
-  readonly observed?: number;
-}
+type CachedQuotaReading =
+  | { readonly kind: 'reading'; readonly value: unknown; readonly at: number; readonly floor: number }
+  | { readonly kind: 'watermark'; readonly floor: number };
 interface CachedQuotaVersion {
   readonly version: number;
   readonly at: number;
@@ -71,11 +69,7 @@ const observations: Map<string, number> = new Map();
 const quotaBuckets: Map<string, QuotaBucketReading> = new Map();
 const cachedReadings: Map<string, CachedQuotaReading> = new Map();
 const quotaCacheVersions: Map<string, CachedQuotaVersion> = new Map();
-const cacheWatermarks: Map<string, number> = new Map();
-interface SharedQuotaLedger {
-  remaining: number;
-}
-const sharedLedgers: Map<string, SharedQuotaLedger> = new Map();
+const sharedLedgers: Map<string, number> = new Map();
 function sharedLedgerKey(providerId: string, bucket: string, period: string, identity: string): string {
   const parts = identity.split('|');
   return `${providerId}\u0000${parts[0] ?? ''}\u0000${parts[1] ?? ''}\u0000${bucket}\u0000${period}`;
@@ -126,9 +120,7 @@ export function recordQuotaObservation(observation: QuotaObservation): boolean {
     ...(observation.reason === undefined ? {} : { reason: observation.reason }),
   });
   const ledgerKey = sharedLedgerKey(observation.providerId, observation.bucket, observation.period, identity);
-  const ledger = sharedLedgers.get(ledgerKey);
-  if (ledger === undefined) sharedLedgers.set(ledgerKey, { remaining });
-  else ledger.remaining = sharedRemaining(ledger.remaining, remaining);
+  sharedLedgers.set(ledgerKey, sharedRemaining(sharedLedgers.get(ledgerKey) ?? remaining, remaining));
   return true;
 }
 export interface ZhihuQuotaWrite {
@@ -149,17 +141,12 @@ export function recordZhihuQuotaObservations(
   const accepted: Record<string, boolean> = {};
   for (const write of writes) {
     accepted[write.bucket] = recordQuotaObservation({
+      ...write,
       providerId: 'zhihu',
       identity,
-      bucket: write.bucket,
       period,
-      remaining: write.remaining,
-      limit: write.limit,
-      used: write.used,
       at: now,
       observed,
-      freeEligible: write.freeEligible,
-      reason: write.reason,
     });
   }
   return accepted;
@@ -207,7 +194,8 @@ function pruneQuotaCacheVersions(now: number): void {
   }
 }
 function invalidateQuotaCache(cacheId: string, now: number): void {
-  cachedReadings.delete(cacheId);
+  const entry = cachedReadings.get(cacheId);
+  if (entry?.kind === 'reading') cachedReadings.set(cacheId, { kind: 'watermark', floor: entry.floor });
   quotaCacheVersions.set(cacheId, { version: (quotaCacheVersions.get(cacheId)?.version ?? 0) + 1, at: now });
 }
 export function quotaCacheVersion(cacheId: string, now: number): number {
@@ -217,23 +205,23 @@ export function quotaCacheVersion(cacheId: string, now: number): number {
 export function effectiveQuotaRemaining(providerId: string, bucket: string, period: string, identity = ''): number | undefined {
   const reading = readQuotaBucket(providerId, bucket, period, identity);
   if (reading === undefined) return undefined;
-  const ledger = sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity));
-  if (ledger === undefined) return reading.remaining;
-  return sharedRemaining(reading.remaining, ledger.remaining);
+  return sharedRemaining(reading.remaining, sharedLedgers.get(sharedLedgerKey(providerId, bucket, period, identity)) ?? reading.remaining);
 }
 export function recordQuotaReading(providerId: string, value: unknown, at: number, observed?: number): boolean {
-  const floor = Math.max(cachedReadings.get(providerId)?.observed ?? -1, cacheWatermarks.get(providerId) ?? -1);
-  if (observed !== undefined && !acceptQuotaObservation(observed, floor)) return false;
-  cachedReadings.set(providerId, { value, at, ...(observed === undefined ? {} : { observed }) });
-  if (observed !== undefined) cacheWatermarks.set(providerId, observed);
+  const latest = cachedReadings.get(providerId)?.floor ?? -1;
+  if (observed !== undefined && !acceptQuotaObservation(observed, latest)) return false;
+  cachedReadings.set(providerId, { kind: 'reading', value, at, floor: observed ?? latest });
   return true;
 }
 export function readQuotaReading(providerId: string, now: number, ttlMs: number): unknown | undefined {
   const entry = cachedReadings.get(providerId);
   if (entry === undefined) return undefined;
-  if (now - entry.at >= ttlMs) {
-    cachedReadings.delete(providerId);
-    return undefined;
+  switch (entry.kind) {
+    case 'watermark':
+      return undefined;
+    case 'reading':
+      if (now - entry.at < ttlMs) return entry.value;
+      cachedReadings.set(providerId, { kind: 'watermark', floor: entry.floor });
+      return undefined;
   }
-  return entry.value;
 }
