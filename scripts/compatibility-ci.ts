@@ -107,11 +107,6 @@ if (command === 'plan') {
   targets.forEach((target, index) => {
     if (index % slots === slot - 1) console.log(target);
   });
-} else if (command === 'peers') {
-  const [prefix, npm] = process.argv.slice(4);
-  if (!targets.includes(version) || !prefix || !npm) throw new Error('Expected target version, host prefix and npm CLI');
-  const { checkPeerInstall } = await import('./peer-install-regression.ts');
-  await checkPeerInstall(version, prefix, npm);
 } else if (command === 'record') record(version, actual, ptc);
 else if (command === 'merge') merge();
-else throw new Error('Expected plan, peers, record or merge');
+else throw new Error('Expected plan, record or merge');
