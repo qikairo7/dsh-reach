@@ -96,7 +96,7 @@ export function isAllowedRepoFile(path: string): boolean {
     return !name.includes('/') && ALLOWED_WORKFLOWS.has(name);
   }
   if (p === '.githooks/commit-msg') return false;
-  if (top === '.githooks') return p === '.githooks/pre-commit';
+  if (top === '.githooks') return p === '.githooks/pre-commit' || p === '.githooks/pre-push';
   return true;
 }
 

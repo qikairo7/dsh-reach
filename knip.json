@@ -12,6 +12,7 @@
     "scripts/verify-tarball.ts",
     "scripts/release/explore.ts",
     "scripts/pre-commit.ts",
+    "scripts/pre-push.ts",
     "tests/**/*.e2e.ts",
     "scripts/tla/*.tla.ts",
     "config/oxlint-contracts.mjs",

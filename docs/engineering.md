@@ -26,6 +26,14 @@
 - 新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据。命令失败、索引缺失或会话不可用时先记录缺口，再按根 `AGENTS.md` 的工作流使用 CodeGraph CLI 或回源；不要自动建索引或重建。
 - 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；只读配置继续兼容，经主人授权可增加 `rename_symbol`、`replace_symbol_body` 两项精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。检查输出区分严格只读与精确符号编辑配置，仅核对本地配置，不代表已建立 MCP 实时连接；CLI 健康不能替代会话验证。
 
+## 本地钩子与审查边界
+
+- `.githooks/pre-commit` 仅在本地安装 `core.hooksPath=.githooks` 后运行，检查暂存快照的合并完整性、敏感文件与密钥、生成物与格式、Oxlint 原生规则及变更行预算；它不替代 `pnpm quick`、完整 `pnpm lint` 或 CI。
+- `.githooks/pre-push` 仅对指向当前 clean HEAD 的分支更新执行真实提交范围的敏感路径与密钥特征检查，并直接运行 `pnpm quick` 核对执行前后 HEAD 与工作树状态；不一致或脏树拒绝，不执行未检出分支脚本，不验证远端分支保护或合并状态。
+- 空输入、删除分支与 tag 更新不进入分支校验；首次推送对安全远端名使用该远端本地跟踪引用集合限定范围，未知远端回退完整历史，不依赖本地 upstream 推断远端分支。敏感路径排除 `.env.example` 等模板与 `src/credentials.ts` 等源码文件，实际密钥值仍由内容扫描识别。
+- 人工与独立审查按 [审查边界](../REVIEW.md) 执行。当前仓库没有自动独立审查、OCR 工作流或审查合并门禁；`pr-review.yml` 只汇总检查状态，`eval-llm.yml` 只执行模型联网评测，均不构成审查通过、人工授权或自动合并许可。
+- OCR 的实际覆盖缺口包括不支持 `.k` 与 `.pins` 文件，以及 `partial` 覆盖或 HTTP 429 只能保留 INCOMPLETE、不得给出 PASS。不得将相关配置或产物表述为已执行的 OCR 审查服务。
+
 ## 规则清单与检查
 
 - 规则的唯一机器可读来源是 `config/rule-manifest.ts`。
