@@ -194,7 +194,8 @@ export class FirecrawlProvider {
         }
         const payload = isRecord(data.data) ? data.data : {};
         const metadata = isRecord(payload.metadata) ? payload.metadata : {};
-        const url = typeof metadata.url === 'string' && metadata.url.length > 0 ? metadata.url : request.url;
+        const returnedUrl = typeof metadata.url === 'string' && metadata.url.length > 0 ? metadata.url : request.url;
+        const url = returnedUrl.startsWith(request.url + '#') ? request.url : returnedUrl;
         const rendered = useHtml ? htmlToMarkdown(payload.html, url, settings.maxFetchChars) : '';
         const content = rendered || cleanMarkdown(payload.markdown, url);
         if (content.length === 0) throw webError('scrape response has no readable content', 'WEB_INVALID_RESPONSE');
