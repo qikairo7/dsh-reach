@@ -42,11 +42,17 @@ export const policyModels: readonly Model[] = [
   {
     fileName: 'scripts/tla/rotation-state.tla.ts',
     policy: 'src/keyRotation.ts',
-    functions: 2,
-    states: { moreThan: 10 },
+    functions: 7,
+    states: { generated: 683, distinct: 289 },
     faults: [
-      ['settledTransitionIsSafe', 'if (priorStamp <= startedStamp)', 'if (priorStamp < startedStamp)', 'boundary'],
-      ['settledTransitionIsSafe', 'if (priorUntil <= now && priorRecovered)', 'if (false)', 'recovery'],
+      ['freshFailureRecordsRest', 'if (priorStamp <= startedStamp)', 'if (priorStamp < startedStamp)', 'boundary'],
+      ['staleFailureKeepsRecovery', 'if (priorUntil <= now && priorRecovered)', 'if (false)', 'recovery'],
+      [
+        'staleFailureKeepsActiveRest',
+        'return { changed: false, state: { until: priorUntil, stamp: priorStamp, recovered: priorRecovered } };',
+        'return { changed: true, state: { until: candidate, stamp: nextStamp, recovered: false } };',
+        'active-rest',
+      ],
     ],
   },
 

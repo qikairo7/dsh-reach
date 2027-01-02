@@ -3,7 +3,7 @@
     "invariant.attempt_budget": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "cb7a37740ab2e20115d4954bfd30e7eebea475218c6d887f229e2417efbb9a57"
+          "content_hash": "288e0c58c2a7ef6c50b70120dcefd64b80936d1832aa6503129c8a57b54dd8d7"
         },
         "scripts/tla-runner.ts": {
           "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
@@ -50,7 +50,7 @@
     "invariant.credential_cooldown": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "cb7a37740ab2e20115d4954bfd30e7eebea475218c6d887f229e2417efbb9a57"
+          "content_hash": "288e0c58c2a7ef6c50b70120dcefd64b80936d1832aa6503129c8a57b54dd8d7"
         },
         "scripts/tla-runner.ts": {
           "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
@@ -59,7 +59,7 @@
           "content_hash": "68b6e5a420d64e98852d76240641852dd18254d622ae7057cbcf0c1ec55b3761"
         },
         "scripts/tla/rotation-state.tla.ts": {
-          "content_hash": "801aff2096939d2b045fc442b3625ce66739ab77a7614daee835ab7a64175832"
+          "content_hash": "4590747315a4cbda5a9823d4dbbef39355c011e3e8f8164b6c2922ca842e1f1e"
         },
         "tests/key-cooldown-properties.e2e.ts": {
           "content_hash": "026241f6cfd3fc4110e50e3dff159e64b463d31b48a8021af7b0e2a254c2bea2"
@@ -135,7 +135,7 @@
     "invariant.quota_observation_order": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "cb7a37740ab2e20115d4954bfd30e7eebea475218c6d887f229e2417efbb9a57"
+          "content_hash": "288e0c58c2a7ef6c50b70120dcefd64b80936d1832aa6503129c8a57b54dd8d7"
         },
         "scripts/tla-runner.ts": {
           "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
@@ -148,7 +148,7 @@
     "invariant.release_never_leaves_half_published_lock": {
       "verifier_files": {
         "scripts/check-tla.ts": {
-          "content_hash": "cb7a37740ab2e20115d4954bfd30e7eebea475218c6d887f229e2417efbb9a57"
+          "content_hash": "288e0c58c2a7ef6c50b70120dcefd64b80936d1832aa6503129c8a57b54dd8d7"
         },
         "scripts/tla-runner.ts": {
           "content_hash": "4f71c7794a11f72b9eac8d18bc51a9ec9fe40d6f0459cb2bc0f64cdf1b1f7069"
