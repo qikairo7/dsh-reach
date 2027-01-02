@@ -94,7 +94,7 @@
     "invariant.manifest_consistency_rule_bindings": {
       "verifier_files": {
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "9fe908376aec72ad42f6f039e95d0acf024df5b3ba891a1b763e31a71dbd28ce"
+          "content_hash": "70a506d9b8f934fd245dfbe22fe1e50057070fd70042570be26a59f9bb3ae0d7"
         }
       }
     },
@@ -169,8 +169,11 @@
     },
     "invariant.review_policy_is_trusted_and_bounded": {
       "verifier_files": {
+        "tests/pr-review-governance.e2e.ts": {
+          "content_hash": "367ae84915efd782f99fb18ce7c157c33b1418b6716b0cacd11d74a27e942caf"
+        },
         "tests/release-and-contract-smoke.e2e.ts": {
-          "content_hash": "9fe908376aec72ad42f6f039e95d0acf024df5b3ba891a1b763e31a71dbd28ce"
+          "content_hash": "70a506d9b8f934fd245dfbe22fe1e50057070fd70042570be26a59f9bb3ae0d7"
         }
       }
     },

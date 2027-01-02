@@ -183,6 +183,10 @@ test.describe('发布冒烟与规则清单契约一致性', { platforms: ['node'
       'HTTP 429',
       'R3 变更须人工授权',
       '没有自动独立审查',
+      'pull_request',
+      'workflow_run',
+      '核对精确 SHA',
+      '不能作为授权',
     ]) {
       expect(source).toContain(required);
     }

@@ -1,7 +1,7 @@
 name: auto-merge-readiness
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited, converted_to_draft, closed]
   workflow_run:
     workflows: [check, agent-e2e, compatibility, qa-security, pr-review-cards]
@@ -13,18 +13,19 @@ permissions:
   checks: read
 
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  merge-readiness:
+  pr-feedback:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Checkout trusted base only
+      - name: Checkout PR base only for feedback
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || 'main' }}
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 1
           persist-credentials: false
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
@@ -32,47 +33,87 @@ jobs:
           version: 12.31.0
           node-version-file: .node-version
           install: false
-      - name: Resolve pull request numbers
+      - name: Evaluate pull request body feedback only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PR: ${{ github.event.pull_request.number }}
-          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          TRUSTED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          [[ "$EVENT_NAME" == "pull_request" ]]
+          [[ "$EVENT_PR" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EVENT_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TRUSTED_BASE" =~ ^[0-9a-f]{40}$ ]]
+          checkout_head="$(git rev-parse HEAD)"
+          [[ "$checkout_head" == "$TRUSTED_BASE" ]]
+          work="$RUNNER_TEMP/pr-$EVENT_PR"
+          mkdir -p "$work"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_PR" > "$work/pr.json"
+          head="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$work/pr.json")"
+          base="$(jq -er '.base.sha | select(test("^[0-9a-f]{40}$"))' "$work/pr.json")"
+          [[ "$head" == "$EVENT_HEAD" ]]
+          [[ "$base" == "$checkout_head" ]]
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$EVENT_PR/files?per_page=100" > "$work/files.json"
+          node scripts/pr-review/pr-body.ts \
+            --repo . \
+            --trusted-base "$checkout_head" \
+            --pr-json "$work/pr.json" \
+            --files-json "$work/files.json" \
+            --output "$work/feedback.json"
+          printf 'PR #%s feedback=%s advisory_only=true merge_authorized=false automatic_merge_enabled=false\n' "$EVENT_PR" "$(jq -r '.decision' "$work/feedback.json")"
+
+  merge-readiness:
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted main only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+        with:
+          version: 12.31.0
+          node-version-file: .node-version
+          install: false
+      - name: Resolve pull requests at the triggering head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT_NAME" == "workflow_run" ]]
           [[ "$EVENT_HEAD" =~ ^[0-9a-f]{40}$ ]]
           numbers="$RUNNER_TEMP/pr-numbers.txt"
-          : > "$numbers"
-          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
-            [[ "$EVENT_PR" =~ ^[1-9][0-9]*$ ]]
-            printf '%s\n' "$EVENT_PR" >> "$numbers"
-          else
-            gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$EVENT_HEAD/pulls?per_page=100" \
-              --jq ".[] | select(.state == \"open\" and .head.sha == \"$EVENT_HEAD\") | .number" >> "$numbers"
-          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$EVENT_HEAD/pulls?per_page=100" \
+            --jq ".[] | select(.state == \"open\" and .head.sha == \"$EVENT_HEAD\") | .number" > "$numbers"
           sort -u "$numbers" -o "$numbers"
       - name: Evaluate trusted policy, live metadata, and exact-head checks
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-          TRUSTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_HEAD: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           [[ "$EVENT_HEAD" =~ ^[0-9a-f]{40}$ ]]
           checkout_head="$(git rev-parse HEAD)"
           [[ "$checkout_head" =~ ^[0-9a-f]{40}$ ]]
-          if [[ -n "$TRUSTED_BASE" ]]; then
-            [[ "$TRUSTED_BASE" =~ ^[0-9a-f]{40}$ ]]
-            [[ "$checkout_head" == "$TRUSTED_BASE" ]]
-          fi
           while IFS= read -r number; do
             [[ "$number" =~ ^[1-9][0-9]*$ ]]
             work="$RUNNER_TEMP/pr-$number"
             mkdir -p "$work"
             gh api "repos/$GITHUB_REPOSITORY/pulls/$number" > "$work/pr.json"
             head="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$work/pr.json")"
+            [[ "$head" == "$EVENT_HEAD" ]]
+            base="$(jq -er '.base.sha | select(test("^[0-9a-f]{40}$"))' "$work/pr.json")"
+            [[ "$base" == "$checkout_head" ]]
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$number/files?per_page=100" > "$work/files.json"
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?per_page=100&filter=latest" > "$work/checks.json"
             body_status=0
