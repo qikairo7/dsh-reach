@@ -36,6 +36,13 @@
 - 测试通过公开入口验证，从挂载的插件、宿主工具或浏览器交互进入。脚本行为通过子进程 CLI 核对退出码与公开输出。
 - 需要确认某项关键测试能抓住具体回归时，可运行 `pnpm prove-fix` 做针对性反向验证，不作为合并的固定前置条件。
 
+## 修改与提交
+
+- 修改前核对工作树、暂存区、未跟踪文件及并行写入，不覆盖其他任务的改动。
+- 禁止无限定 `git stash`；按文件或 hunk 逐项暂存，不把无关改动整仓暂存。
+- 提交前审阅完整 `git diff`、`git diff --cached`、未跟踪文件与生成物；修改生成源后重新生成并重跑受影响检查，本地提交钩子只验证暂存快照。
+- 保护共享历史，不改写已推送提交；只读审查或无变更任务不写工作树，也不创建空提交。
+
 ## 宿主兼容性
 
 宿主版本范围与 `peerDependencies` 由 `config/compatibility.ts`、`scripts/check-compatibility.ts` 与 `docs/compatibility.md` 统一维护。调整版本区间前先核对声明与兼容矩阵工作流，再用 `node scripts/check-compatibility.ts` 验证声明和文档一致，`node scripts/check-compatibility.ts --matrix` 可查看 CI 目标版本。

@@ -34,20 +34,12 @@
 - 改宿主版本范围时读 [兼容矩阵](docs/compatibility.md)。
 - 提交 PR、核对合并条件或准备发布时读 [工程维护](docs/engineering.md)。
 - 代码审查、复审或 PR 意见裁决时读 [审查边界](REVIEW.md)。
+- 当前行为、预期、配置、依赖、门禁、决策与发布的归属见 [权威源地图](docs/AGENTS.md#权威源地图)；修改、暂存与提交约束见 [贡献指南](CONTRIBUTING.md#修改与提交)。
+- 文档预算由 `scripts/rule-docs.ts` 强制执行，数值上限见 [文档规则](docs/AGENTS.md#结构与格式)，既有门槛不得因统一预算而放宽。
 
 ## 本地 Agent 工作流
 
-- 本地任务起始与交接先运行 `pnpm dev:doctor:tools`，核对 CodeGraph 同步状态、查询结果与本地 MCP 配置。该命令仅用于本机具备 CodeGraph 与 Codex 的环境，普通贡献者与 CI 不依赖个人 MCP。
-- 读源码前显式执行 `codegraph sync`，以项目绝对路径调用 CodeGraph 查询目标并完整读取相关输出，改动后再次同步。不要自动建索引或重建；失败、索引缺失或不可用时报告缺口并回源。
-- CodeGraph 是唯一主索引。同步 MCP 不可用或结果有疑问时明确报告缺口，改用 CodeGraph CLI 并回源；CLI 健康不能替代实际会话验证。
-- 首次使用 Serena 先调用 `initial_instructions`，再以只读精确符号查询复核；经授权仅可增加 `rename_symbol`、`replace_symbol_body` 做精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。本地设置要求与恢复步骤见 [工程维护](docs/engineering.md)。
-
-## 业务逻辑重构
-
-- 后续业务逻辑先判断抽象是否有效，仅消除无效抽象。按同一业务范围（计入拆出或迁移的辅助函数）对比重构前后，力争分支数与有效代码行数各降至原来的 1/2～1/4，未达须说明原因。
-- 不得压行或转移复杂度，保留业务语义、安全边界、错误处理与有效断言。
-- 优先使用严格类型、可区分联合与穷尽处理，拒绝断言绕过与滥用可选字段。
-- 审查 AI 生成代码的 Lint 结果，新增门禁须用反例确认其能拒绝违规实现。
+- 本地任务起始与交接先运行 `pnpm dev:doctor:tools`；CodeGraph 逐次同步、完整读取查询结果、缺口处理及 Serena 工具边界见 [本地 Agent 环境](docs/engineering.md#本地-agent-环境)。
 
 ## 安装与检查
 
