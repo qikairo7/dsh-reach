@@ -55,11 +55,21 @@ if (mode === 'invalid-transport') {
 } else if (area === 'mcp' && action === 'get' && name === 'codegraph') {
   console.log(JSON.stringify({ enabled: true, enabled_tools: null, disabled_tools: [] }));
 } else if (area === 'mcp' && action === 'get' && name === 'serena') {
+  const readOnlyTools = ['find_symbol', 'find_referencing_symbols', 'get_symbols_overview', 'initial_instructions', 'find_declaration', 'find_implementations', 'get_diagnostics_for_file'];
+  const enabledTools = mode === 'serena-missing-instructions'
+    ? readOnlyTools.filter((tool) => tool !== 'initial_instructions')
+    : mode === 'serena-precise-edit'
+      ? [...readOnlyTools, 'rename_symbol', 'replace_symbol_body']
+      : mode === 'serena-shell'
+        ? [...readOnlyTools, 'execute_shell_command']
+        : mode === 'serena-memory'
+          ? [...readOnlyTools, 'read_memory', 'write_memory']
+          : mode === 'serena-replace-content'
+            ? [...readOnlyTools, 'replace_content']
+            : readOnlyTools;
   console.log(JSON.stringify({
     enabled: true,
-    enabled_tools: mode === 'serena-missing-instructions'
-      ? ['find_symbol', 'find_referencing_symbols', 'get_symbols_overview', 'find_declaration', 'find_implementations', 'get_diagnostics_for_file']
-      : ['find_symbol', 'find_referencing_symbols', 'get_symbols_overview', 'initial_instructions', 'find_declaration', 'find_implementations', 'get_diagnostics_for_file'],
+    enabled_tools: enabledTools,
     disabled_tools: [],
   }));
 } else if (area === 'mcp' && action === 'get' && name === 'codebase-memory') {
@@ -171,6 +181,17 @@ test.describe('本地 agent 工具 CLI 验收', { platforms: ['node'], tags: ['s
     });
   });
 
+  test('通过包含精确符号编辑的 Serena 九项白名单', () => {
+    withWorkspace(({ cwd, bin }) => {
+      const result = runChecker(cwd, bin, { FAKE_MODE: 'serena-precise-edit' });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('精确符号编辑工具白名单（rename_symbol、replace_symbol_body）');
+      expect(result.stdout).not.toContain('严格只读工具白名单');
+      expect(result.stdout).toContain('仅校验配置');
+      expect(result.stdout).toContain('未建立 MCP 实时连接');
+    });
+  });
+
   const invalidTransport = { FAKE_MODE: 'invalid-transport', FAKE_SECRET: SECRET };
   const failures = [
     ['拒绝存在 pendingChanges 的过期索引', { FAKE_MODE: 'stale' }, ['CodeGraph status.pendingChanges.added 必须为 0']],
@@ -179,6 +200,9 @@ test.describe('本地 agent 工具 CLI 验收', { platforms: ['node'], tags: ['s
     ['拒绝启用的重复索引 codebase-memory', { FAKE_MODE: 'memory-enabled' }, ['MCP codebase-memory 必须保持禁用或未配置']],
     ['拒绝缺少 initial_instructions 的 Serena 名单', { FAKE_MODE: 'serena-missing-instructions' }, ['initial_instructions', '缺少']],
     ['拒绝同名重复 Serena 记录', { FAKE_MODE: 'serena-duplicate' }, ['MCP serena', '重复']],
+    ['拒绝 Serena Shell 工具', { FAKE_MODE: 'serena-shell' }, ['execute_shell_command', '多余']],
+    ['拒绝 Serena Memory 工具', { FAKE_MODE: 'serena-memory' }, ['read_memory', 'write_memory', '多余']],
+    ['拒绝 Serena replace_content 工具', { FAKE_MODE: 'serena-replace-content' }, ['replace_content', '多余']],
   ] as const;
 
   for (const [title, env, includes, excludes = []] of failures) {

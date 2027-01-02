@@ -39,7 +39,7 @@
 - 本地任务起始与交接先运行 `pnpm dev:doctor:tools`，核对 CodeGraph 同步状态、查询结果与本地 MCP 配置。该命令仅用于本机具备 CodeGraph 与 Codex 的环境，普通贡献者与 CI 不依赖个人 MCP。
 - 读源码前显式执行 `codegraph sync`，以项目绝对路径调用 CodeGraph 查询目标并完整读取相关输出，改动后再次同步。不要自动建索引或重建；失败、索引缺失或不可用时报告缺口并回源。
 - CodeGraph 是唯一主索引。同步 MCP 不可用或结果有疑问时明确报告缺口，改用 CodeGraph CLI 并回源；CLI 健康不能替代实际会话验证。
-- 首次使用 Serena 先调用 `initial_instructions`，再以只读精确符号查询复核。本地设置要求与恢复步骤见 [工程维护](docs/engineering.md)。
+- 首次使用 Serena 先调用 `initial_instructions`，再以只读精确符号查询复核；经授权仅可增加 `rename_symbol`、`replace_symbol_body` 做精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。本地设置要求与恢复步骤见 [工程维护](docs/engineering.md)。
 
 ## 业务逻辑重构
 

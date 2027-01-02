@@ -10,7 +10,9 @@ const CODEGRAPH_TIMEOUT_MS = 60_000;
 const CODEX_TIMEOUT_MS = 15_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const SERENA_REQUIRED = ['find_symbol', 'find_referencing_symbols', 'get_symbols_overview', 'initial_instructions'] as const;
-const SERENA_TOOLS = [...SERENA_REQUIRED, 'find_declaration', 'find_implementations', 'get_diagnostics_for_file'] as const;
+const SERENA_READ_ONLY_TOOLS = [...SERENA_REQUIRED, 'find_declaration', 'find_implementations', 'get_diagnostics_for_file'] as const;
+const SERENA_EDIT_TOOLS = ['rename_symbol', 'replace_symbol_body'] as const;
+const SERENA_TOOLS = [...SERENA_READ_ONLY_TOOLS, ...SERENA_EDIT_TOOLS] as const;
 const EXPLORE_TOOLS = ['explore', 'codegraph_explore'] as const;
 const INDEX_ZERO_FIELDS = ['pendingRefs', 'filesNeedingReindex', 'filesWithParseErrors', 'filesOverSizeLimit'] as const;
 const isObject = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -188,7 +190,9 @@ const verifyCodegraphMcp = (config: JsonObject): void => {
   );
   assert(enabled === null || EXPLORE_TOOLS.some((tool) => enabled.includes(tool)), 'MCP codegraph 的 enabled_tools 未允许 explore');
 };
-const verifySerenaMcp = (config: JsonObject): readonly string[] => {
+const verifySerenaMcp = (
+  config: JsonObject,
+): { readonly mode: 'read-only' | 'symbol-edit'; readonly tools: readonly string[]; readonly editTools: readonly string[] } => {
   requireEqual(config, 'enabled', 'MCP serena', true);
   const enabled = toolList(config.enabled_tools, 'MCP serena.enabled_tools');
   assert(enabled !== null, 'MCP serena 缺少 enabled_tools 四项白名单');
@@ -196,11 +200,13 @@ const verifySerenaMcp = (config: JsonObject): readonly string[] => {
   const extra = enabled.filter((tool) => !SERENA_TOOLS.some((allowed) => allowed === tool));
   assert(
     missing.length === 0 && extra.length === 0 && new Set(enabled).size === enabled.length,
-    `MCP serena enabled_tools 必须为严格只读白名单；缺少 [${missing.join(', ')}]，多余 [${extra.join(', ')}]，且不得重复`,
+    `MCP serena enabled_tools 必须为严格只读白名单，或仅增加 rename_symbol、replace_symbol_body；缺少 [${missing.join(', ')}]，多余 [${extra.join(', ')}]，且不得重复`,
   );
   const disabled = toolList(config.disabled_tools, 'MCP serena.disabled_tools') ?? [];
-  assert(!disabled.includes('*') && !SERENA_REQUIRED.some((tool) => disabled.includes(tool)), 'MCP serena disabled_tools 与四项白名单冲突');
-  return enabled;
+  const conflicts = enabled.filter((tool) => disabled.includes(tool));
+  assert(!disabled.includes('*') && conflicts.length === 0, `MCP serena disabled_tools 与工具白名单冲突：[${conflicts.join(', ')}]`);
+  const editTools = SERENA_EDIT_TOOLS.filter((tool) => enabled.includes(tool));
+  return { mode: editTools.length === 0 ? 'read-only' : 'symbol-edit', tools: enabled, editTools };
 };
 const mcpConfig = async (codex: Invocation, name: string, cwd: string): Promise<JsonObject> =>
   requireObject(await runJson(codex, ['mcp', 'get', name, '--json'], cwd, CODEX_TIMEOUT_MS, `[MCP] codex mcp get ${name}`), `MCP ${name}`);
@@ -227,9 +233,12 @@ const main = async (): Promise<void> => {
   const memoryEntry = mcpEntry(listed, 'codebase-memory');
   verifyCodegraphMcp(await mcpConfig(codex, 'codegraph', cwd));
   console.log('[MCP] codegraph 配置：通过（已启用且允许 explore；仅校验配置）');
-  const serenaTools = verifySerenaMcp(await mcpConfig(codex, 'serena', cwd));
-  const whitelist = serenaTools.length === 4 ? '四项工具白名单' : '严格只读工具白名单';
-  console.log(`[MCP] serena 配置：通过（${whitelist}包含 initial_instructions；仅校验配置）`);
+  const serena = verifySerenaMcp(await mcpConfig(codex, 'serena', cwd));
+  const whitelist =
+    serena.mode === 'read-only'
+      ? `${serena.tools.length === SERENA_REQUIRED.length ? '四项工具白名单' : '严格只读工具白名单'}包含 initial_instructions`
+      : `精确符号编辑工具白名单（${serena.editTools.join('、')}）包含 initial_instructions`;
+  console.log(`[MCP] serena 配置：通过（${whitelist}；仅校验配置）`);
   if (memoryEntry === undefined) {
     console.log('[MCP] codebase-memory：通过（未配置）');
   } else {

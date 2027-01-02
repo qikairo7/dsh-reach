@@ -21,7 +21,7 @@
 
 - `pnpm dev:doctor:tools` 面向本机可用的 CodeGraph 与 Codex，检查 CodeGraph 同步状态、查询结果和本地 MCP 配置。普通贡献者与 CI 不需要该命令或个人 MCP。
 - 新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据。命令失败、索引缺失或会话不可用时先记录缺口，再按根 `AGENTS.md` 的工作流使用 CodeGraph CLI 或回源；不要自动建索引或重建。
-- 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；CLI 健康不能替代会话验证。
+- 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；只读配置继续兼容，经主人授权可增加 `rename_symbol`、`replace_symbol_body` 两项精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。检查输出区分严格只读与精确符号编辑配置，仅核对本地配置，不代表已建立 MCP 实时连接；CLI 健康不能替代会话验证。
 
 ## 规则清单与检查
 
