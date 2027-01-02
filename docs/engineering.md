@@ -21,9 +21,11 @@
 
 ## 本地 Agent 环境
 
-- `pnpm dev:doctor:tools` 面向本机可用的 CodeGraph 与 Codex，检查 CodeGraph 同步状态、查询结果和本地 MCP 配置。普通贡献者与 CI 不需要该命令或个人 MCP。
-- 新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据。命令失败、索引缺失或会话不可用时先记录缺口，再按根 `AGENTS.md` 的工作流使用 CodeGraph CLI 或回源；不要自动建索引或重建。
-- 恢复后重跑 `pnpm dev:doctor:tools` 核对配置，并在实际会话中验证 CodeGraph 与 Serena。Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；只读配置继续兼容，经主人授权可增加 `rename_symbol`、`replace_symbol_body` 两项精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。检查输出区分严格只读与精确符号编辑配置，仅核对本地配置，不代表已建立 MCP 实时连接；CLI 健康不能替代会话验证。
+- `pnpm dev:doctor:tools` 面向本机可用的 CodeGraph 与 Codex，检查同步状态、查询结果和本地 MCP 配置；普通贡献者与 CI 不需要该命令或个人 MCP。新环境由用户准备现有 CodeGraph 索引与本地 MCP 会话，不在仓库保存机器路径或凭据，不得自动建索引或重建。
+- 每次定位、搜索或读源码前，先对当前工作树执行 `codegraph sync`，以项目绝对路径调用 CodeGraph MCP 并完整读取输出，禁止主动截断；遇到 `Trimmed for size`、`Not shown above`、`gap` 等残缺输出须按文件与符号拆查补齐，改动后再次同步。
+- CodeGraph 是唯一主索引。契约、删除、重构与安全变更必须回源读取文件并精确引用，零命中不能作为删除依据；索引过期、不可用时报告缺口并回源，不得冒充完成。
+- 同步 MCP 不可用或结果有疑问时报告缺口，改用 CodeGraph CLI 查询并回源；CLI 健康不能替代实际会话验证。
+- Serena 首次使用先调用 `initial_instructions`，再做只读精确符号查询；只读配置继续兼容，经主人授权仅可增加 `rename_symbol`、`replace_symbol_body` 两项精确符号编辑，Shell、Memory、`replace_content` 等其他工具保持关闭。配置调整或恢复后重跑 `pnpm dev:doctor:tools`，并在实际会话中验证 CodeGraph 与 Serena；检查输出区分严格只读与精确符号编辑配置，只核对本地配置，不代表已建立 MCP 实时连接。
 
 ## 本地钩子与审查边界
 
